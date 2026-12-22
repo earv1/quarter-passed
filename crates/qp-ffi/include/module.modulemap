@@ -1,0 +1,4 @@
+module CQpFFI {
+    header "qp_ffi.h"
+    export *
+}
