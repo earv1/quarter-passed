@@ -22,6 +22,7 @@ final class StatusController: NSObject {
         "config.reloaded",
         "lua.error",
         "daemon.*",
+        "system.*",
     ]
 
     override init() {
@@ -92,6 +93,18 @@ final class StatusController: NSObject {
         }
         viewModel.onResume = { [weak self] entry in
             self?.handleStartOrSwitch(project: entry.project, tags: entry.tags, note: entry.note)
+        }
+        viewModel.onSystemStart = { [weak self] systemName, project, tags in
+            self?.handleSystemStart(system: systemName, project: project, tags: tags)
+        }
+        viewModel.onSystemPauseToggle = { [weak self] in
+            self?.handleSystemPauseToggle()
+        }
+        viewModel.onSystemSkip = { [weak self] in
+            self?.handleSystemSkip()
+        }
+        viewModel.onSystemStop = { [weak self] in
+            self?.handleSystemStop()
         }
         viewModel.onReloadLua = { [weak self] in
             self?.handleReloadLua()
@@ -317,9 +330,14 @@ final class StatusController: NSObject {
     private func updateStatusItemAppearance() {
         guard let button = statusItem.button else { return }
         let running = viewModel.runningEntry
+        let activeSystem = viewModel.activeSystem
         button.image = Self.menuBarLogoImage
-        button.imagePosition = running != nil ? .imageLeading : .imageOnly
-        let title = QpFormatters.formatStatusBarTitle(entry: running, now: viewModel.now)
+        button.imagePosition = (running != nil || activeSystem != nil) ? .imageLeading : .imageOnly
+        let title = QpFormatters.formatStatusBarTitle(
+            entry: running,
+            activeSystem: activeSystem,
+            now: viewModel.now
+        )
         button.title = title.isEmpty ? "" : " \(title)"
         button.font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular)
     }
@@ -372,6 +390,99 @@ final class StatusController: NSObject {
             }
         }
     }
+    private func handleSystemStart(system: String, project: String?, tags: [String]) {
+        guard let client else { return }
+        viewModel.isBusy = true
+        workerQueue.async { [weak self] in
+            do {
+                _ = try client.systemStart(system: system, project: project, tags: tags)
+                let snap = try client.snapshot()
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    self.viewModel.isBusy = false
+                    self.applySnapshot(snap)
+                }
+            } catch {
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    self.viewModel.isBusy = false
+                    self.viewModel.errorMessage = error.localizedDescription
+                }
+            }
+        }
+    }
+
+    private func handleSystemPauseToggle() {
+        guard let client else { return }
+        let isPaused = viewModel.activeSystem?.paused ?? false
+        viewModel.isBusy = true
+        workerQueue.async { [weak self] in
+            do {
+                if isPaused {
+                    _ = try client.systemResume()
+                } else {
+                    _ = try client.systemPause()
+                }
+                let snap = try client.snapshot()
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    self.viewModel.isBusy = false
+                    self.applySnapshot(snap)
+                }
+            } catch {
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    self.viewModel.isBusy = false
+                    self.viewModel.errorMessage = error.localizedDescription
+                }
+            }
+        }
+    }
+
+    private func handleSystemSkip() {
+        guard let client else { return }
+        viewModel.isBusy = true
+        workerQueue.async { [weak self] in
+            do {
+                _ = try client.systemSkip()
+                let snap = try client.snapshot()
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    self.viewModel.isBusy = false
+                    self.applySnapshot(snap)
+                }
+            } catch {
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    self.viewModel.isBusy = false
+                    self.viewModel.errorMessage = error.localizedDescription
+                }
+            }
+        }
+    }
+
+    private func handleSystemStop() {
+        guard let client else { return }
+        viewModel.isBusy = true
+        workerQueue.async { [weak self] in
+            do {
+                _ = try client.systemStop()
+                let snap = try client.snapshot()
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    self.viewModel.isBusy = false
+                    self.applySnapshot(snap)
+                }
+            } catch {
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    self.viewModel.isBusy = false
+                    self.viewModel.errorMessage = error.localizedDescription
+                }
+            }
+        }
+    }
+
 
     private func handleReloadLua() {
         guard let client else { return }
@@ -405,10 +516,12 @@ final class StatusController: NSObject {
                 try fm.createDirectory(at: configDirURL, withIntermediateDirectories: true)
                 let starter = """
                 -- Quarter Passed configuration (~/.config/quarter-passed/init.lua)
-                qp.config({
-                    tick_interval_secs = 900,
-                    idle_threshold_secs = 600,
+                local systems = require("qp.systems")
+                qp.setup({
+                    tick_interval = "15m",
+                    idle_timeout = "5m",
                 })
+                qp.system.use("30-30")
                 """
                 try starter.write(to: configFileURL, atomically: true, encoding: .utf8)
             }

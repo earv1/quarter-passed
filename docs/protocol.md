@@ -58,8 +58,61 @@
 | `recent_projects` | List recent project names (`limit`, default 10) |
 | `recent_events` | List recent bus events (`limit`, default 50) |
 | `snapshot` | Full UI snapshot (status, today entries, recent projects, recent events, Lua status) |
+| `system.list` | List all registered time systems (`[SystemSummary]`) |
+| `system.status` | Return the active time system state (`ActiveSystemState` or `null`) |
+| `system.start` | Start a time system (`{ system?, project?, tags?, note? }`) -> `ActiveSystemState` |
+| `system.skip` | Advance the active time system to its next phase -> `ActiveSystemState` |
+| `system.pause` | Pause the active time system -> `ActiveSystemState` |
+| `system.resume` | Resume the paused time system -> `ActiveSystemState` |
+| `system.stop` | Stop the active time system -> `ActiveSystemState` or `null` |
 | `reload` | Hot-reload `init.lua` |
 | `shutdown` | Request graceful daemon shutdown |
+
+### Time System Schemas & Events
+
+`status` includes `active_system` (`ActiveSystemState | null`), and `snapshot` includes both `active_system` and `available_systems` (`SystemSummary[]`).
+
+#### `ActiveSystemState`
+
+```json
+{
+  "system": "30-30",
+  "phase": "work",
+  "kind": "work",
+  "round": 1,
+  "started_at": "2026-12-22T12:00:00Z",
+  "ends_at": "2026-12-22T12:30:00Z",
+  "paused": false,
+  "paused_remaining_secs": null,
+  "next_phase": "break",
+  "awaiting_advance": false,
+  "project": "acme/api"
+}
+```
+
+For open-ended phases (such as Flowtime `work`), `ends_at` is omitted (`null`). When paused, `paused` is `true` and `paused_remaining_secs` holds the frozen countdown.
+
+#### `SystemSummary`
+
+```json
+{
+  "name": "30-30",
+  "description": "30m work / 30m break cadence",
+  "is_default": true,
+  "phases": ["work", "break"]
+}
+```
+
+#### `system.*` Events
+
+Subscribe with `"system.*"` to receive real-time phase transitions:
+- `system.started` — `{ "state": ActiveSystemState }`
+- `system.phase_changed` — `{ "state": ActiveSystemState, "previous_phase": string | null }`
+- `system.phase_ending` — `{ "state": ActiveSystemState }`
+- `system.phase_completed` — `{ "state": ActiveSystemState }`
+- `system.paused` — `{ "state": ActiveSystemState }`
+- `system.resumed` — `{ "state": ActiveSystemState }`
+- `system.stopped` — `{ "state": ActiveSystemState }`
 
 ---
 

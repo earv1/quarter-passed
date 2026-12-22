@@ -21,7 +21,40 @@ public enum QpFormatters {
         return "\(minutes)m"
     }
 
-    public static func formatStatusBarTitle(entry: TimeEntry?, now: Date = Date()) -> String {
+    public static func formatCountdown(_ secs: Int) -> String {
+        let clamped = max(0, secs)
+        let hours = clamped / 3600
+        let minutes = (clamped % 3600) / 60
+        let seconds = clamped % 60
+        if hours > 0 {
+            return String(format: "%d:%02d:%02d", hours, minutes, seconds)
+        }
+        return String(format: "%02d:%02d", minutes, seconds)
+    }
+
+    public static func formatStatusBarTitle(
+        entry: TimeEntry?,
+        activeSystem: ActiveSystemState? = nil,
+        now: Date = Date()
+    ) -> String {
+        if let sys = activeSystem {
+            let timer: String
+            if let rem = sys.remainingSecs(now: now) {
+                timer = formatCountdown(rem)
+            } else {
+                timer = formatCompact(sys.elapsedSecs(now: now))
+            }
+            if sys.paused {
+                return "⏸ \(timer)"
+            }
+            if sys.kind == .break {
+                return "Break \(timer)"
+            }
+            if let entry {
+                return "\(truncateProject(entry.project, maxLength: 14)) · \(timer)"
+            }
+            return "Work \(timer)"
+        }
         guard let entry else { return "" }
         let elapsed = entry.durationSecs(now: now)
         let project = truncateProject(entry.project, maxLength: 18)

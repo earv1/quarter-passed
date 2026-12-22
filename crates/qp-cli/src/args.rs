@@ -64,6 +64,8 @@ pub enum Commands {
     Watch(WatchArgs),
     /// Hot-reload init.lua in the running daemon
     Reload,
+    /// Manage time systems (30-30, pomodoro, flowtime, etc.)
+    System(SystemArgs),
     /// Launch the interactive terminal UI
     Tui,
     /// Run or start the background daemon
@@ -344,6 +346,43 @@ pub struct DaemonArgs {
     /// Run in the foreground instead of detaching
     #[arg(long)]
     pub foreground: bool,
+}
+#[derive(Debug, Args)]
+pub struct SystemArgs {
+    #[command(subcommand)]
+    pub command: SystemCommand,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum SystemCommand {
+    /// List available time systems
+    List,
+    /// Start a time system
+    Start {
+        /// Time system name (defaults to configured default or 30-30)
+        name: Option<String>,
+        /// Optional project name (can also be passed via -p/--project)
+        project: Option<String>,
+        /// Project name to track during work phases
+        #[arg(short = 'p', long = "project", value_name = "PROJECT")]
+        project_flag: Option<String>,
+        /// Tag(s) to attach to work phase entries (repeatable)
+        #[arg(short = 't', long = "tag", value_name = "TAG")]
+        tags: Vec<String>,
+        /// Optional note for work phase entries
+        #[arg(short = 'm', long = "note", value_name = "NOTE")]
+        note: Option<String>,
+    },
+    /// Show active time system status
+    Status,
+    /// Skip or advance to the next phase
+    Skip,
+    /// Pause the active time system
+    Pause,
+    /// Resume the paused time system
+    Resume,
+    /// Stop the active time system
+    Stop,
 }
 
 #[derive(Debug, Subcommand)]

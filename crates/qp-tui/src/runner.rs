@@ -29,6 +29,7 @@ const SUBSCRIPTION_PATTERNS: &[&str] = &[
     "config.reloaded",
     "lua.error",
     "daemon.*",
+    "system.*",
 ];
 
 struct TerminalGuard {
@@ -218,6 +219,13 @@ fn spawn_effect(effect: TuiEffect, client: AsyncQpClient, tx: mpsc::Sender<TuiAc
             }
             TuiEffect::DeleteEntry(id) => refresh_after(client.delete(&id).await, &client).await,
             TuiEffect::ReloadConfig => refresh_after(client.reload().await, &client).await,
+            TuiEffect::StartSystem(params) => {
+                refresh_after(client.system_start(&params).await, &client).await
+            }
+            TuiEffect::SkipSystemPhase => refresh_after(client.system_skip().await, &client).await,
+            TuiEffect::PauseSystem => refresh_after(client.system_pause().await, &client).await,
+            TuiEffect::ResumeSystem => refresh_after(client.system_resume().await, &client).await,
+            TuiEffect::StopSystem => refresh_after(client.system_stop().await, &client).await,
         };
         let _ = tx.send(action).await;
     });

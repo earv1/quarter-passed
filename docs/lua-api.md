@@ -79,6 +79,13 @@ Subscribes `fn(event)` to events matching `pattern` (glob syntax supporting `*`,
 | `daemon.stopping` | Daemon is shutting down |
 | `config.reloaded` | `init.lua` hot-reloaded |
 | `lua.error` | A Lua load/hook/action error occurred |
+| `system.started` | A time system session started |
+| `system.phase_changed` | Time system entered a new phase |
+| `system.phase_ending` | Warning fired `warn_before` before the current phase ends |
+| `system.phase_completed` | Current phase reached its end (before auto-advance or awaiting manual advance) |
+| `system.paused` | Active time system paused |
+| `system.resumed` | Paused time system resumed |
+| `system.stopped` | Active time system stopped |
 
 External events pushed via `qp emit`, socket `emit`, or HTTP `POST /events` are also dispatched to `qp.on(...)`.
 
@@ -124,6 +131,62 @@ Commands enqueue work onto the daemon's action worker so Lua handlers never bloc
 
 - `qp.timer.every(duration_str, fn)` — repeating timer (returns timer ID).
 - `qp.timer.after(duration_str, fn)` — one-shot timer (returns timer ID).
+---
+
+## Time Systems: `qp.system` & `require("qp.systems")`
+
+Quarter Passed includes a scriptable time-system engine for structured work/break rhythms (`30-30`, Pomodoro, `52-17`, Ultradian `90-20`, Flowtime, or any custom Lua state machine).
+
+### API Methods (`qp.system`)
+
+- `qp.system.define(name, spec)` — registers or overrides a named time system.
+- `qp.system.use(name)` — sets the default time system used when starting without an explicit name (`qp system start`).
+- `qp.system.list()` — returns an array of registered system summaries (`{ name, description, is_default, phases }`).
+- `qp.system.current()` — returns the currently active `ActiveSystemState` table or `nil`.
+- `qp.system.start(opts)` — starts a time system (`opts`: optional `{ system, project, tags, note }`, or a system name string).
+- `qp.system.skip()` — advances immediately to the next phase.
+- `qp.system.pause()` — pauses the active phase countdown.
+- `qp.system.resume()` — resumes a paused phase countdown.
+- `qp.system.stop()` — stops the active time system.
+
+### Built-in Presets (`require("qp.systems")`)
+
+All built-in presets are registered automatically at startup and can also be customized via `require("qp.systems")`:
+
+| Preset / Factory | Default Cadence | Options |
+| --- | --- | --- |
+| `30-30` / `systems.thirty_thirty(opts)` | 30m work / 30m break | `work`, `rest`, `warn_before`, behavior opts |
+| `pomodoro` / `systems.pomodoro(opts)` | 25m work / 5m short break, 15m long break every 4 rounds | `work`, `short_break`, `long_break`, `rounds`, `warn_before`, behavior opts |
+| `52-17` / `systems.fifty_two_seventeen(opts)` | 52m work / 17m break | `work`, `rest`, `warn_before`, behavior opts |
+| `ultradian` / `90-20` / `systems.ultradian(opts)` | 90m work / 20m recovery | `work`, `rest`, `warn_before`, behavior opts |
+| `flowtime` / `systems.flowtime(opts)` | Open-ended work with earned proportional break | `break_ratio` (`0.2`), `min_break` (`"5m"`), `max_break` (`"30m"`), `compute_break(worked_secs)` |
+| `systems.interval(opts)` | Custom 2-phase work/break interval | `name`, `work`, `rest` (or `break_duration`), `description`, behavior opts |
+
+### System Spec & Behavior Options
+
+```lua
+local systems = require("qp.systems")
+qp.system.use("30-30")
+
+qp.system.define("custom", {
+    description = "Custom work/break rhythm",
+    warn_before = "1m",              -- duration string, seconds, or false/nil to disable
+    auto_stop_entry_on_break = true, -- alias: auto_stop (default true)
+    auto_resume_entry_on_work = true,-- alias: auto_resume (default true)
+    auto_advance = true,             -- false pauses at phase end awaiting manual skip
+    phases = {
+        { name = "work", kind = "work", duration = "30m" },
+        { name = "break", kind = "break", duration = "10m" },
+    },
+    -- Optional dynamic phase selector: receives nil on start or { phase, kind, round, worked_secs, elapsed_secs }
+    next_phase = function(state) ... end,
+    -- Optional per-system lifecycle hooks:
+    on_phase_start = function(ctx) ... end,
+    on_phase_ending = function(ctx) ... end,
+    on_phase_complete = function(ctx) ... end,
+})
+```
+
 
 ---
 

@@ -12,7 +12,7 @@ use chrono::{Local, Utc};
 use clap::Parser;
 use qp_core::client::{ensure_daemon_running, AutoStartConfig, QpClient};
 use qp_core::paths::QpPaths;
-use qp_core::types::{EntryFilter, EntryPatch, NewEntry, TimeEntry};
+use qp_core::types::{EntryFilter, EntryPatch, NewEntry, SystemStartParams, TimeEntry};
 use qp_core::QpError;
 use qp_daemon::{run_daemon, DaemonOptions};
 use qp_lua::LuaRuntime;
@@ -20,11 +20,11 @@ use serde_json::json;
 
 use crate::args::{
     parse_date_or_rel, parse_meta_kv, parse_rfc3339, parse_rounding_opt, resolve_period_range, Cli,
-    Commands, ConfigAction,
+    Commands, ConfigAction, SystemCommand,
 };
 use crate::format::{
-    format_entry_action, format_log, format_lua_status, format_report, format_status,
-    format_watch_line,
+    format_active_system, format_entry_action, format_log, format_lua_status, format_report,
+    format_status, format_system_list, format_watch_line,
 };
 use crate::service::run_service_action;
 use crate::starter_lua::STARTER_INIT_LUA;
@@ -337,6 +337,10 @@ fn run(cli: Cli) -> Result<(), QpError> {
             }
             Ok(())
         }
+        Commands::System(sys_args) => {
+            let client = ensure_client(&paths, cli.no_autostart)?;
+            run_system_command(sys_args.command, &client, cli.json)
+        }
     }
 }
 
@@ -435,6 +439,94 @@ fn run_config_action(
                     idle_str,
                     cfg.rounding
                 );
+            }
+            Ok(())
+        }
+    }
+}
+fn run_system_command(
+    command: SystemCommand,
+    client: &QpClient,
+    json_mode: bool,
+) -> Result<(), QpError> {
+    let now = Utc::now();
+    match command {
+        SystemCommand::List => {
+            let systems = client.system_list()?;
+            if json_mode {
+                print_json(&systems)?;
+            } else {
+                println!("{}", format_system_list(&systems));
+            }
+            Ok(())
+        }
+        SystemCommand::Start {
+            name,
+            project,
+            project_flag,
+            tags,
+            note,
+        } => {
+            let params = SystemStartParams {
+                system: name,
+                project: project.or(project_flag),
+                tags,
+                note,
+            };
+            let active = client.system_start(&params)?;
+            if json_mode {
+                print_json(&active)?;
+            } else {
+                println!("Started {}", format_active_system(&active, now));
+            }
+            Ok(())
+        }
+        SystemCommand::Status => {
+            let active = client.system_status()?;
+            if json_mode {
+                print_json(&active)?;
+            } else if let Some(ref sys) = active {
+                println!("System: {}", format_active_system(sys, now));
+            } else {
+                println!("No active time system");
+            }
+            Ok(())
+        }
+        SystemCommand::Skip => {
+            let active = client.system_skip()?;
+            if json_mode {
+                print_json(&active)?;
+            } else {
+                println!("Advanced to {}", format_active_system(&active, now));
+            }
+            Ok(())
+        }
+        SystemCommand::Pause => {
+            let active = client.system_pause()?;
+            if json_mode {
+                print_json(&active)?;
+            } else {
+                println!("Paused {}", format_active_system(&active, now));
+            }
+            Ok(())
+        }
+        SystemCommand::Resume => {
+            let active = client.system_resume()?;
+            if json_mode {
+                print_json(&active)?;
+            } else {
+                println!("Resumed {}", format_active_system(&active, now));
+            }
+            Ok(())
+        }
+        SystemCommand::Stop => {
+            let stopped = client.system_stop()?;
+            if json_mode {
+                print_json(&stopped)?;
+            } else if let Some(ref sys) = stopped {
+                println!("Stopped time system {} (was in {})", sys.system, sys.phase);
+            } else {
+                println!("No active time system");
             }
             Ok(())
         }

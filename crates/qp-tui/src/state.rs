@@ -5,7 +5,10 @@ use std::collections::VecDeque;
 use chrono::{DateTime, Datelike, Local, TimeZone, Utc};
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use qp_core::protocol::{events, EventEnvelope};
-use qp_core::types::{EntryFilter, EntryPatch, NewEntry, SummaryReport, TimeEntry, UiSnapshot};
+use qp_core::types::{
+    ActiveSystemState, EntryFilter, EntryPatch, NewEntry, SummaryReport, SystemStartParams,
+    SystemSummary, TimeEntry, UiSnapshot,
+};
 
 pub const MAX_EVENTS: usize = 200;
 
@@ -118,6 +121,11 @@ pub enum Modal {
     Filter {
         query: String,
     },
+    SystemPicker {
+        selected_idx: usize,
+        project: String,
+        editing_project: bool,
+    },
     Help,
 }
 
@@ -146,6 +154,18 @@ impl AppState {
             .as_ref()
             .and_then(|s| s.status.running.as_ref())
             .is_some()
+    }
+
+    pub fn active_system(&self) -> Option<&ActiveSystemState> {
+        self.snapshot
+            .as_ref()
+            .and_then(|s| s.active_system.as_ref())
+    }
+
+    pub fn available_systems(&self) -> &[SystemSummary] {
+        self.snapshot
+            .as_ref()
+            .map_or(&[], |s| s.available_systems.as_slice())
     }
 
     pub fn filtered_today_entries(&self) -> Vec<&TimeEntry> {
@@ -219,6 +239,11 @@ pub enum TuiEffect {
     EditEntry(String, EntryPatch),
     DeleteEntry(String),
     ReloadConfig,
+    StartSystem(SystemStartParams),
+    SkipSystemPhase,
+    PauseSystem,
+    ResumeSystem,
+    StopSystem,
 }
 
 pub fn reduce(state: &mut AppState, action: TuiAction) -> Vec<TuiEffect> {
@@ -280,6 +305,35 @@ fn handle_daemon_event(state: &mut AppState, ev: EventEnvelope) -> Vec<TuiEffect
         return vec![TuiEffect::RefreshSnapshot];
     }
 
+    if event_type.starts_with("system.") {
+        if event_type == events::SYSTEM_PHASE_ENDING || event_type == events::SYSTEM_PHASE_COMPLETED
+        {
+            let phase = payload
+                .get("phase")
+                .and_then(|v| v.as_str())
+                .unwrap_or("phase");
+            let next = payload
+                .get("next_phase")
+                .and_then(|v| v.as_str())
+                .or_else(|| payload.get("to_phase").and_then(|v| v.as_str()));
+            let prefix = if event_type == events::SYSTEM_PHASE_ENDING {
+                "Phase ending"
+            } else {
+                "Phase completed"
+            };
+            let msg = match next {
+                Some(n) => format!("{prefix}: {phase} → {n}"),
+                None => format!("{prefix}: {phase}"),
+            };
+            state.banner = Some((msg, false));
+        }
+        let mut effects = vec![TuiEffect::RefreshSnapshot];
+        if state.tab == Tab::Summary {
+            effects.push(TuiEffect::RefreshSummary(state.period));
+        }
+        return effects;
+    }
+
     if event_type.starts_with("entry.")
         || event_type == events::TIMER_TICK
         || event_type.starts_with("idle.")
@@ -310,6 +364,7 @@ fn handle_key(state: &mut AppState, key: KeyEvent) -> Vec<TuiEffect> {
         Modal::StartOrSwitch { .. } | Modal::EditEntry { .. } => handle_form_modal_key(state, key),
         Modal::ConfirmDelete { .. } => handle_confirm_delete_key(state, key),
         Modal::Filter { .. } => handle_filter_key(state, key),
+        Modal::SystemPicker { .. } => handle_system_picker_key(state, key),
         Modal::Help => handle_help_key(state, key),
     }
 }
@@ -437,6 +492,50 @@ fn handle_main_key(state: &mut AppState, key: KeyEvent) -> Vec<TuiEffect> {
             state.period = SummaryPeriod::Month;
             state.selected_idx = 0;
             vec![TuiEffect::RefreshSummary(state.period)]
+        }
+        KeyCode::Char('p') => {
+            let default_idx = state
+                .available_systems()
+                .iter()
+                .position(|s| s.is_default)
+                .unwrap_or(0);
+            let project = state
+                .snapshot
+                .as_ref()
+                .and_then(|s| s.status.running.as_ref())
+                .map(|e| e.project.clone())
+                .unwrap_or_default();
+            state.modal = Modal::SystemPicker {
+                selected_idx: default_idx,
+                project,
+                editing_project: false,
+            };
+            Vec::new()
+        }
+        KeyCode::Char('P') => {
+            if let Some(sys) = state.active_system() {
+                if sys.paused {
+                    vec![TuiEffect::ResumeSystem]
+                } else {
+                    vec![TuiEffect::PauseSystem]
+                }
+            } else {
+                Vec::new()
+            }
+        }
+        KeyCode::Char(']') | KeyCode::Char('>') => {
+            if state.active_system().is_some() {
+                vec![TuiEffect::SkipSystemPhase]
+            } else {
+                Vec::new()
+            }
+        }
+        KeyCode::Char('S') => {
+            if state.active_system().is_some() {
+                vec![TuiEffect::StopSystem]
+            } else {
+                Vec::new()
+            }
         }
         KeyCode::Char('r') => vec![TuiEffect::ReloadConfig],
         KeyCode::Char('?') => {
@@ -638,6 +737,95 @@ fn handle_filter_key(state: &mut AppState, key: KeyEvent) -> Vec<TuiEffect> {
         {
             if let Modal::Filter { query } = &mut state.modal {
                 query.push(c);
+            }
+            Vec::new()
+        }
+        _ => Vec::new(),
+    }
+}
+
+fn handle_system_picker_key(state: &mut AppState, key: KeyEvent) -> Vec<TuiEffect> {
+    let sys_count = state.available_systems().len();
+    match key.code {
+        KeyCode::Esc => {
+            state.modal = Modal::None;
+            Vec::new()
+        }
+        KeyCode::Tab | KeyCode::BackTab => {
+            if let Modal::SystemPicker {
+                editing_project, ..
+            } = &mut state.modal
+            {
+                *editing_project = !*editing_project;
+            }
+            Vec::new()
+        }
+        KeyCode::Enter => {
+            if let Modal::SystemPicker {
+                selected_idx,
+                project,
+                ..
+            } = std::mem::take(&mut state.modal)
+            {
+                let system = state
+                    .available_systems()
+                    .get(selected_idx)
+                    .map(|s| s.name.clone());
+                vec![TuiEffect::StartSystem(SystemStartParams {
+                    system,
+                    project: non_empty(&project),
+                    tags: Vec::new(),
+                    note: None,
+                })]
+            } else {
+                Vec::new()
+            }
+        }
+        KeyCode::Down => {
+            if let Modal::SystemPicker { selected_idx, .. } = &mut state.modal {
+                if sys_count > 0 && *selected_idx + 1 < sys_count {
+                    *selected_idx += 1;
+                }
+            }
+            Vec::new()
+        }
+        KeyCode::Up => {
+            if let Modal::SystemPicker { selected_idx, .. } = &mut state.modal {
+                *selected_idx = selected_idx.saturating_sub(1);
+            }
+            Vec::new()
+        }
+        KeyCode::Backspace => {
+            if let Modal::SystemPicker {
+                project,
+                editing_project: true,
+                ..
+            } = &mut state.modal
+            {
+                project.pop();
+            }
+            Vec::new()
+        }
+        KeyCode::Char(c)
+            if !key
+                .modifiers
+                .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
+        {
+            if let Modal::SystemPicker {
+                selected_idx,
+                project,
+                editing_project,
+            } = &mut state.modal
+            {
+                if *editing_project {
+                    project.push(c);
+                } else if c == 'j' {
+                    if sys_count > 0 && *selected_idx + 1 < sys_count {
+                        *selected_idx += 1;
+                    }
+                } else if c == 'k' {
+                    *selected_idx = selected_idx.saturating_sub(1);
+                }
             }
             Vec::new()
         }
@@ -910,6 +1098,138 @@ mod tests {
                 note: "implementing".to_string(),
                 active_field: 0,
             }
+        );
+    }
+    #[test]
+    fn system_picker_and_system_keybindings_emit_expected_effects() {
+        use qp_core::types::SystemPhaseKind;
+
+        let mut state = AppState::new();
+        let running = sample_entry("e1", "acme/focus", true);
+        let mut snap = sample_snapshot(Some(running.clone()), vec![running]);
+        snap.available_systems = vec![
+            SystemSummary {
+                name: "30-30".to_string(),
+                description: Some("30m work / 30m break".to_string()),
+                is_default: false,
+                phases: vec!["work".to_string(), "break".to_string()],
+            },
+            SystemSummary {
+                name: "pomodoro".to_string(),
+                description: Some("25m work / 5m break".to_string()),
+                is_default: true,
+                phases: vec!["work".to_string(), "short_break".to_string()],
+            },
+        ];
+        reduce(&mut state, TuiAction::SnapshotLoaded(Box::new(snap)));
+
+        // 'p' opens SystemPicker defaulting to is_default (index 1) and pre-filled project
+        reduce(&mut state, key(KeyCode::Char('p')));
+        assert_eq!(
+            state.modal,
+            Modal::SystemPicker {
+                selected_idx: 1,
+                project: "acme/focus".to_string(),
+                editing_project: false,
+            }
+        );
+
+        // 'k' moves selection up to 30-30
+        reduce(&mut state, key(KeyCode::Char('k')));
+        // Tab toggles project editing, type "/v2"
+        reduce(&mut state, key(KeyCode::Tab));
+        for ch in "/v2".chars() {
+            reduce(&mut state, key(KeyCode::Char(ch)));
+        }
+        let effects = reduce(&mut state, key(KeyCode::Enter));
+        assert_eq!(state.modal, Modal::None);
+        assert_eq!(
+            effects,
+            vec![TuiEffect::StartSystem(SystemStartParams {
+                system: Some("30-30".to_string()),
+                project: Some("acme/focus/v2".to_string()),
+                tags: Vec::new(),
+                note: None,
+            })]
+        );
+
+        // With no active system, P / ] / S are no-ops
+        assert!(reduce(&mut state, key(KeyCode::Char('P'))).is_empty());
+        assert!(reduce(&mut state, key(KeyCode::Char(']'))).is_empty());
+        assert!(reduce(&mut state, key(KeyCode::Char('S'))).is_empty());
+
+        // Set active running system -> P pauses, ] skips, S stops
+        let now = Utc::now();
+        state.snapshot.as_mut().unwrap().active_system = Some(ActiveSystemState {
+            system: "30-30".to_string(),
+            phase: "work".to_string(),
+            kind: SystemPhaseKind::Work,
+            round: 1,
+            started_at: now,
+            ends_at: Some(now + chrono::Duration::minutes(30)),
+            paused: false,
+            paused_remaining_secs: None,
+            next_phase: Some("break".to_string()),
+            awaiting_advance: false,
+            project: Some("acme/focus".to_string()),
+        });
+        assert_eq!(
+            reduce(&mut state, key(KeyCode::Char('P'))),
+            vec![TuiEffect::PauseSystem]
+        );
+        assert_eq!(
+            reduce(&mut state, key(KeyCode::Char(']'))),
+            vec![TuiEffect::SkipSystemPhase]
+        );
+        assert_eq!(
+            reduce(&mut state, key(KeyCode::Char('>'))),
+            vec![TuiEffect::SkipSystemPhase]
+        );
+        assert_eq!(
+            reduce(&mut state, key(KeyCode::Char('S'))),
+            vec![TuiEffect::StopSystem]
+        );
+
+        // When paused, P resumes
+        state
+            .snapshot
+            .as_mut()
+            .unwrap()
+            .active_system
+            .as_mut()
+            .unwrap()
+            .paused = true;
+        assert_eq!(
+            reduce(&mut state, key(KeyCode::Char('P'))),
+            vec![TuiEffect::ResumeSystem]
+        );
+    }
+
+    #[test]
+    fn system_events_trigger_refresh_and_phase_banner() {
+        let mut state = AppState::new();
+        let ending = EventEnvelope::new(
+            events::SYSTEM_PHASE_ENDING,
+            "system",
+            json!({ "system": "30-30", "phase": "work", "next_phase": "break" }),
+        );
+        let effects = reduce(&mut state, TuiAction::DaemonEvent(ending));
+        assert_eq!(effects, vec![TuiEffect::RefreshSnapshot]);
+        assert_eq!(
+            state.banner,
+            Some(("Phase ending: work → break".to_string(), false))
+        );
+
+        let completed = EventEnvelope::new(
+            events::SYSTEM_PHASE_COMPLETED,
+            "system",
+            json!({ "system": "30-30", "phase": "work", "next_phase": "break" }),
+        );
+        let effects = reduce(&mut state, TuiAction::DaemonEvent(completed));
+        assert_eq!(effects, vec![TuiEffect::RefreshSnapshot]);
+        assert_eq!(
+            state.banner,
+            Some(("Phase completed: work → break".to_string(), false))
         );
     }
 }

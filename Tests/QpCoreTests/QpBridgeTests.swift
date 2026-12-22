@@ -38,5 +38,14 @@ final class QpBridgeTests: XCTestCase {
         XCTAssertNotNil(snap.lua.lastReloadAt)
         XCTAssertEqual(snap.lua.hookCount, 3)
         XCTAssertEqual(snap.lua.timerCount, 1)
+        let activeSystem = try XCTUnwrap(snap.activeSystem)
+        XCTAssertEqual(activeSystem.system, "30-30")
+        XCTAssertEqual(activeSystem.kind, .work)
+        XCTAssertEqual(activeSystem.round, 2)
+        XCTAssertEqual(snap.status.activeSystem, activeSystem)
+
+        let systemNames = snap.availableSystems.map(\.name)
+        XCTAssertTrue(systemNames.contains("30-30"), "Expected 30-30 in \(systemNames)")
+        XCTAssertTrue(systemNames.contains("pomodoro"), "Expected pomodoro in \(systemNames)")
     }
 }

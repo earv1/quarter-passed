@@ -2,6 +2,7 @@
 
 use chrono::{DateTime, Local, Utc};
 use qp_core::duration::{format_hms, format_human};
+use qp_core::types::{ActiveSystemState, SystemPhaseKind};
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -16,7 +17,12 @@ pub fn render(frame: &mut Frame, state: &AppState, now: DateTime<Utc>) {
     let area = frame.area();
     let banner = active_banner(state);
 
-    let mut constraints = vec![Constraint::Length(3)];
+    let header_height = if state.active_system().is_some() {
+        4
+    } else {
+        3
+    };
+    let mut constraints = vec![Constraint::Length(header_height)];
     if banner.is_some() {
         constraints.push(Constraint::Length(1));
     }
@@ -70,6 +76,16 @@ fn render_header(frame: &mut Frame, area: Rect, state: &AppState, now: DateTime<
     let inner = block.inner(area);
     frame.render_widget(block, area);
 
+    let (top_area, system_area) = if state.active_system().is_some() && inner.height >= 2 {
+        let rows = Layout::default()
+            .direction(Direction::Vertical)
+            .constraints([Constraint::Length(1), Constraint::Length(1)])
+            .split(inner);
+        (rows[0], Some(rows[1]))
+    } else {
+        (inner, None)
+    };
+
     let cols = Layout::default()
         .direction(Direction::Horizontal)
         .constraints([
@@ -77,7 +93,7 @@ fn render_header(frame: &mut Frame, area: Rect, state: &AppState, now: DateTime<
             Constraint::Length(28),
             Constraint::Length(33),
         ])
-        .split(inner);
+        .split(top_area);
 
     let running_line = match state
         .snapshot
@@ -165,6 +181,91 @@ fn render_header(frame: &mut Frame, area: Rect, state: &AppState, now: DateTime<
                 .add_modifier(Modifier::BOLD),
         );
     frame.render_widget(tabs, cols[2]);
+
+    if let (Some(sys), Some(sys_area)) = (state.active_system(), system_area) {
+        render_active_system_row(frame, sys_area, sys, now);
+    }
+}
+
+fn format_countdown(secs: i64) -> String {
+    let clamped = secs.max(0);
+    let h = clamped / 3600;
+    let m = (clamped % 3600) / 60;
+    let s = clamped % 60;
+    if h > 0 {
+        format!("{h}:{m:02}:{s:02}")
+    } else {
+        format!("{m:02}:{s:02}")
+    }
+}
+
+fn render_active_system_row(
+    frame: &mut Frame,
+    area: Rect,
+    sys: &ActiveSystemState,
+    now: DateTime<Utc>,
+) {
+    let (pill_label, pill_style) = match sys.kind {
+        SystemPhaseKind::Work => (
+            format!("[{} • WORK #{}]", sys.system, sys.round),
+            Style::default()
+                .fg(Color::Black)
+                .bg(Color::Green)
+                .add_modifier(Modifier::BOLD),
+        ),
+        SystemPhaseKind::Break => (
+            format!("[{} • BREAK #{}]", sys.system, sys.round),
+            Style::default()
+                .fg(Color::Black)
+                .bg(Color::Yellow)
+                .add_modifier(Modifier::BOLD),
+        ),
+    };
+
+    let mut spans = vec![Span::styled(pill_label, pill_style), Span::raw(" ")];
+
+    if sys.awaiting_advance {
+        spans.push(Span::styled(
+            "[DONE — press ] to advance]",
+            Style::default()
+                .fg(Color::Yellow)
+                .add_modifier(Modifier::BOLD),
+        ));
+    } else if sys.paused {
+        let timer = sys
+            .remaining_secs(now)
+            .map(format_countdown)
+            .unwrap_or_else(|| format_hms(sys.elapsed_secs(now)));
+        spans.push(Span::styled(
+            format!("[PAUSED {timer}]"),
+            Style::default()
+                .fg(Color::Magenta)
+                .add_modifier(Modifier::BOLD),
+        ));
+    } else if let Some(rem) = sys.remaining_secs(now) {
+        spans.push(Span::styled(
+            format!("{} left", format_countdown(rem)),
+            Style::default()
+                .fg(Color::White)
+                .add_modifier(Modifier::BOLD),
+        ));
+    } else {
+        spans.push(Span::styled(
+            format!("{} elapsed", format_hms(sys.elapsed_secs(now))),
+            Style::default()
+                .fg(Color::Cyan)
+                .add_modifier(Modifier::BOLD),
+        ));
+    }
+
+    if let Some(ref next) = sys.next_phase {
+        spans.push(Span::styled(
+            format!("  → {next}"),
+            Style::default().fg(Color::Gray),
+        ));
+    }
+
+    frame.render_widget(Paragraph::new(Line::from(spans)), area);
 }
 
 fn render_banner(frame: &mut Frame, area: Rect, msg: &str, is_err: bool) {
@@ -432,10 +533,14 @@ fn compact_payload(value: &serde_json::Value, max_chars: usize) -> String {
 fn render_footer(frame: &mut Frame, area: Rect, state: &AppState) {
     let hints = match state.tab {
         Tab::Today => {
-            " q:quit  1-3/Tab:tabs  j/k:move  n:start  s:switch  Space:stop/start  Enter:resume  e:edit  x:del  /:filter  r:reload  ?:help"
+            " q:quit  1-3/Tab:tabs  j/k:move  n:start  s:switch  Space:stop  e:edit  x:del  p:system  P:pause  ]:skip  S:stop-sys  /:filter  ?:help"
         }
-        Tab::Summary => " q:quit  1-3/Tab:tabs  d/w/m:period  j/k:move  r:reload  ?:help",
-        Tab::Events => " q:quit  1-3/Tab:tabs  j/k:move  r:reload  ?:help",
+        Tab::Summary => {
+            " q:quit  1-3/Tab:tabs  d/w/m:period  p:system  P:pause  ]:skip  S:stop-sys  r:reload  ?:help"
+        }
+        Tab::Events => {
+            " q:quit  1-3/Tab:tabs  j/k:move  p:system  P:pause  ]:skip  S:stop-sys  r:reload  ?:help"
+        }
     };
     frame.render_widget(
         Paragraph::new(hints).style(Style::default().fg(Color::DarkGray)),
@@ -523,8 +628,22 @@ fn render_modal(frame: &mut Frame, area: Rect, state: &AppState) {
             ];
             frame.render_widget(Paragraph::new(text).block(block), small);
         }
+        Modal::SystemPicker {
+            selected_idx,
+            project,
+            editing_project,
+        } => {
+            render_system_picker_modal(
+                frame,
+                area,
+                state,
+                *selected_idx,
+                project,
+                *editing_project,
+            );
+        }
         Modal::Help => {
-            let help_rect = centered_rect(66, 18, area);
+            let help_rect = centered_rect(68, 22, area);
             frame.render_widget(Clear, help_rect);
             let block = Block::default()
                 .borders(Borders::ALL)
@@ -537,6 +656,10 @@ fn render_modal(frame: &mut Frame, area: Rect, state: &AppState) {
                 Line::from("Space               Stop running timer (or Start if idle)"),
                 Line::from("Enter               Resume/Switch selected entry"),
                 Line::from("e / x               Edit / Delete selected entry"),
+                Line::from("p                   Open time system picker"),
+                Line::from("P                   Pause / Resume active time system"),
+                Line::from("] / >               Skip / Advance time system phase"),
+                Line::from("S                   Stop active time system"),
                 Line::from("/ / Esc             Filter entries / Clear filter or banner"),
                 Line::from("d / w / m           Today / Week / Month (Summary tab)"),
                 Line::from("r                   Reload init.lua"),
@@ -550,6 +673,91 @@ fn render_modal(frame: &mut Frame, area: Rect, state: &AppState) {
             frame.render_widget(Paragraph::new(lines).block(block), help_rect);
         }
     }
+}
+
+fn render_system_picker_modal(
+    frame: &mut Frame,
+    area: Rect,
+    state: &AppState,
+    selected_idx: usize,
+    project: &str,
+    editing_project: bool,
+) {
+    let picker_rect = centered_rect(72, 16, area);
+    frame.render_widget(Clear, picker_rect);
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .title(" Time Systems ")
+        .border_style(Style::default().fg(Color::Cyan));
+    let inner = block.inner(picker_rect);
+    frame.render_widget(block, picker_rect);
+
+    let chunks = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([
+            Constraint::Min(3),
+            Constraint::Length(2),
+            Constraint::Length(1),
+        ])
+        .split(inner);
+
+    let systems = state.available_systems();
+    if systems.is_empty() {
+        frame.render_widget(
+            Paragraph::new("No time systems available.")
+                .style(Style::default().fg(Color::DarkGray)),
+            chunks[0],
+        );
+    } else {
+        let lines: Vec<Line> = systems
+            .iter()
+            .enumerate()
+            .map(|(i, sys)| {
+                let is_sel = i == selected_idx;
+                let prefix = if is_sel { "▸ " } else { "  " };
+                let def_mark = if sys.is_default { "*" } else { " " };
+                let phases = sys.phases.join("/");
+                let desc = sys.description.as_deref().unwrap_or("");
+                let row_style = if is_sel && !editing_project {
+                    Style::default()
+                        .fg(Color::Black)
+                        .bg(Color::Cyan)
+                        .add_modifier(Modifier::BOLD)
+                } else if is_sel {
+                    Style::default()
+                        .fg(Color::Cyan)
+                        .add_modifier(Modifier::BOLD)
+                } else {
+                    Style::default().fg(Color::White)
+                };
+                Line::from(Span::styled(
+                    format!("{prefix}{def_mark} {:<12} [{phases}]  {desc}", sys.name),
+                    row_style,
+                ))
+            })
+            .collect();
+        frame.render_widget(Paragraph::new(lines), chunks[0]);
+    }
+
+    let proj_label_style = if editing_project {
+        Style::default()
+            .fg(Color::Cyan)
+            .add_modifier(Modifier::BOLD)
+    } else {
+        Style::default().fg(Color::Gray)
+    };
+    let cursor = if editing_project { "_" } else { "" };
+    let proj_line = Line::from(vec![
+        Span::styled("Project: ", proj_label_style),
+        Span::raw(format!("{project}{cursor}")),
+    ]);
+    frame.render_widget(Paragraph::new(vec![Line::from(""), proj_line]), chunks[1]);
+
+    frame.render_widget(
+        Paragraph::new("j/k:select  Tab:edit project  Enter:start  Esc:cancel")
+            .style(Style::default().fg(Color::DarkGray)),
+        chunks[2],
+    );
 }
 
 fn render_form_popup(
@@ -758,5 +966,82 @@ mod tests {
         terminal.draw(|f| render(f, &state, now)).unwrap();
         let help_text = buffer_text(&terminal);
         assert!(help_text.contains("Help — Keybindings"));
+    }
+    #[test]
+    fn renders_active_system_work_break_and_picker_modal() {
+        use qp_core::types::{ActiveSystemState, SystemSummary};
+
+        let (mut state, now) = populated_state();
+        let backend = TestBackend::new(110, 24);
+        let mut terminal = Terminal::new(backend).unwrap();
+
+        // Active 30-30 Work phase
+        let sys_work = ActiveSystemState {
+            system: "30-30".to_string(),
+            phase: "work".to_string(),
+            kind: SystemPhaseKind::Work,
+            round: 1,
+            started_at: now - chrono::Duration::minutes(5),
+            ends_at: Some(now + chrono::Duration::minutes(25)),
+            paused: false,
+            paused_remaining_secs: None,
+            next_phase: Some("break".to_string()),
+            awaiting_advance: false,
+            project: Some("acme/api".to_string()),
+        };
+        state.snapshot.as_mut().unwrap().active_system = Some(sys_work);
+        state.snapshot.as_mut().unwrap().available_systems = vec![
+            SystemSummary {
+                name: "30-30".to_string(),
+                description: Some("30m focus / 30m break".to_string()),
+                is_default: true,
+                phases: vec!["work".to_string(), "break".to_string()],
+            },
+            SystemSummary {
+                name: "pomodoro".to_string(),
+                description: Some("25m focus / 5m break".to_string()),
+                is_default: false,
+                phases: vec!["work".to_string(), "short_break".to_string()],
+            },
+        ];
+
+        terminal.draw(|f| render(f, &state, now)).unwrap();
+        let work_text = buffer_text(&terminal);
+        assert!(work_text.contains("[30-30 • WORK #1]"));
+        assert!(work_text.contains("25:00 left"));
+        assert!(work_text.contains("→ break"));
+
+        // Switch to Break phase
+        let sys_break = ActiveSystemState {
+            system: "30-30".to_string(),
+            phase: "break".to_string(),
+            kind: SystemPhaseKind::Break,
+            round: 1,
+            started_at: now,
+            ends_at: Some(now + chrono::Duration::minutes(30)),
+            paused: false,
+            paused_remaining_secs: None,
+            next_phase: Some("work".to_string()),
+            awaiting_advance: false,
+            project: Some("acme/api".to_string()),
+        };
+        state.snapshot.as_mut().unwrap().active_system = Some(sys_break);
+        terminal.draw(|f| render(f, &state, now)).unwrap();
+        let break_text = buffer_text(&terminal);
+        assert!(break_text.contains("[30-30 • BREAK #1]"));
+        assert!(break_text.contains("30:00 left"));
+
+        // Render SystemPicker modal
+        state.modal = Modal::SystemPicker {
+            selected_idx: 0,
+            project: "acme/api".to_string(),
+            editing_project: false,
+        };
+        terminal.draw(|f| render(f, &state, now)).unwrap();
+        let picker_text = buffer_text(&terminal);
+        assert!(picker_text.contains("Time Systems"));
+        assert!(picker_text.contains("30-30"));
+        assert!(picker_text.contains("pomodoro"));
+        assert!(picker_text.contains("Project: acme/api"));
     }
 }

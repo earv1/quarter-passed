@@ -47,6 +47,88 @@ final class FormattersTests: XCTestCase {
         let title = QpFormatters.formatStatusBarTitle(entry: longEntry, now: now)
         XCTAssertTrue(title.hasSuffix("… 1h 05m"), "Expected truncated project in '\(title)'")
     }
+    func testFormatCountdown() {
+        XCTAssertEqual(QpFormatters.formatCountdown(-5), "00:00")
+        XCTAssertEqual(QpFormatters.formatCountdown(0), "00:00")
+        XCTAssertEqual(QpFormatters.formatCountdown(59), "00:59")
+        XCTAssertEqual(QpFormatters.formatCountdown(65), "01:05")
+        XCTAssertEqual(QpFormatters.formatCountdown(1455), "24:15")
+        XCTAssertEqual(QpFormatters.formatCountdown(3600), "1:00:00")
+        XCTAssertEqual(QpFormatters.formatCountdown(3661), "1:01:01")
+    }
+
+    func testFormatStatusBarTitleWithActiveSystem() {
+        let start = Date(timeIntervalSince1970: 1_700_000_000)
+        let now = start.addingTimeInterval(345)
+        let entry = TimeEntry(id: "01SYS1", project: "acme/api", startedAt: start)
+
+        let workSys = ActiveSystemState(
+            system: "30-30",
+            phase: "focus",
+            kind: .work,
+            round: 1,
+            startedAt: start,
+            endsAt: start.addingTimeInterval(1800),
+            nextPhase: "rest",
+            project: "acme/api"
+        )
+        XCTAssertEqual(
+            QpFormatters.formatStatusBarTitle(entry: entry, activeSystem: workSys, now: now),
+            "acme/api · 24:15"
+        )
+        XCTAssertEqual(
+            QpFormatters.formatStatusBarTitle(entry: nil, activeSystem: workSys, now: now),
+            "Work 24:15"
+        )
+
+        let breakSys = ActiveSystemState(
+            system: "30-30",
+            phase: "rest",
+            kind: .break,
+            round: 1,
+            startedAt: start,
+            endsAt: start.addingTimeInterval(1800),
+            nextPhase: "focus"
+        )
+        XCTAssertEqual(
+            QpFormatters.formatStatusBarTitle(entry: nil, activeSystem: breakSys, now: now),
+            "Break 24:15"
+        )
+
+        let pausedSys = ActiveSystemState(
+            system: "30-30",
+            phase: "focus",
+            kind: .work,
+            round: 1,
+            startedAt: start,
+            endsAt: nil,
+            paused: true,
+            pausedRemainingSecs: 900,
+            nextPhase: "rest"
+        )
+        XCTAssertEqual(
+            QpFormatters.formatStatusBarTitle(entry: entry, activeSystem: pausedSys, now: now),
+            "⏸ 15:00"
+        )
+
+        let flowtimeSys = ActiveSystemState(
+            system: "flowtime",
+            phase: "focus",
+            kind: .work,
+            round: 1,
+            startedAt: start,
+            endsAt: nil,
+            nextPhase: "break"
+        )
+        XCTAssertEqual(
+            QpFormatters.formatStatusBarTitle(
+                entry: entry,
+                activeSystem: flowtimeSys,
+                now: start.addingTimeInterval(750)
+            ),
+            "acme/api · 12m"
+        )
+    }
 
     func testParseQuickInput() {
         let parsed = QpFormatters.parseQuickInput("  acme/api #rust #macos #rust  ")

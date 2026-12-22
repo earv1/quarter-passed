@@ -114,3 +114,69 @@ qp.timer.every("30m", function()
         })
     end
 end)
+
+-- ---------------------------------------------------------------------------
+-- Time Systems (scriptable work/break rhythms)
+-- ---------------------------------------------------------------------------
+local systems = require("qp.systems")
+
+-- Use the built-in 30m work / 30m break rhythm as the default (`qp system start`).
+qp.system.use("30-30")
+
+-- Customize the built-in Pomodoro preset with a 20m long break every 4 rounds.
+qp.system.define("pomodoro", systems.pomodoro({
+    work = "25m",
+    short_break = "5m",
+    long_break = "20m",
+    rounds = 4,
+    warn_before = "1m",
+}))
+
+-- Define a custom Lua time system with dynamic phase transitions and hooks.
+qp.system.define("deep-sprint", {
+    description = "45m deep work / 10m reset, with a 25m recovery after 3 rounds",
+    warn_before = "2m",
+    auto_stop_entry_on_break = true,
+    auto_resume_entry_on_work = true,
+    auto_advance = true,
+    phases = {
+        { name = "work", kind = "work", duration = "45m" },
+        { name = "reset", kind = "break", duration = "10m" },
+        { name = "recovery", kind = "break", duration = "25m" },
+    },
+    next_phase = function(state)
+        if state == nil then
+            return { name = "work", kind = "work", duration = "45m", round = 1, next_phase = "reset" }
+        end
+        if state.kind == "work" then
+            if state.round % 3 == 0 then
+                return { name = "recovery", kind = "break", duration = "25m", round = state.round, next_phase = "work" }
+            end
+            return { name = "reset", kind = "break", duration = "10m", round = state.round, next_phase = "work" }
+        end
+        local next_round = state.round + 1
+        return {
+            name = "work",
+            kind = "work",
+            duration = "45m",
+            round = next_round,
+            next_phase = (next_round % 3 == 0) and "recovery" or "reset",
+        }
+    end,
+    on_phase_start = function(ctx)
+        qp.log.info("deep-sprint phase started: " .. ctx.phase .. " (round " .. tostring(ctx.round) .. ")")
+    end,
+    on_phase_ending = function(ctx)
+        qp.notify("Deep Sprint", "Phase '" .. ctx.phase .. "' ending soon.")
+    end,
+})
+
+-- Notify on any time system phase transition.
+qp.on("system.phase_changed", function(ev)
+    local st = ev.payload and ev.payload.state
+    if st then
+        local title = st.system .. " — " .. st.phase
+        local body = "Round " .. tostring(st.round) .. " (" .. st.kind .. ")"
+        qp.notify(title, body)
+    end
+end)

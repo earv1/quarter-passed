@@ -190,22 +190,146 @@ public struct LuaStatus: Codable, Sendable, Equatable {
     }
 }
 
+public enum SystemPhaseKind: String, Codable, Sendable, Equatable {
+    case work
+    case `break`
+}
+
+public struct ActiveSystemState: Codable, Sendable, Equatable {
+    public let system: String
+    public let phase: String
+    public let kind: SystemPhaseKind
+    public let round: Int
+    public let startedAt: Date
+    public let endsAt: Date?
+    public let paused: Bool
+    public let pausedRemainingSecs: Int?
+    public let nextPhase: String?
+    public let awaitingAdvance: Bool
+    public let project: String?
+
+    public init(
+        system: String,
+        phase: String,
+        kind: SystemPhaseKind,
+        round: Int,
+        startedAt: Date,
+        endsAt: Date? = nil,
+        paused: Bool = false,
+        pausedRemainingSecs: Int? = nil,
+        nextPhase: String? = nil,
+        awaitingAdvance: Bool = false,
+        project: String? = nil
+    ) {
+        self.system = system
+        self.phase = phase
+        self.kind = kind
+        self.round = round
+        self.startedAt = startedAt
+        self.endsAt = endsAt
+        self.paused = paused
+        self.pausedRemainingSecs = pausedRemainingSecs
+        self.nextPhase = nextPhase
+        self.awaitingAdvance = awaitingAdvance
+        self.project = project
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case system
+        case phase
+        case kind
+        case round
+        case startedAt = "started_at"
+        case endsAt = "ends_at"
+        case paused
+        case pausedRemainingSecs = "paused_remaining_secs"
+        case nextPhase = "next_phase"
+        case awaitingAdvance = "awaiting_advance"
+        case project
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.system = try c.decode(String.self, forKey: .system)
+        self.phase = try c.decode(String.self, forKey: .phase)
+        self.kind = try c.decode(SystemPhaseKind.self, forKey: .kind)
+        self.round = try c.decode(Int.self, forKey: .round)
+        self.startedAt = try c.decode(Date.self, forKey: .startedAt)
+        self.endsAt = try c.decodeIfPresent(Date.self, forKey: .endsAt)
+        self.paused = try c.decodeIfPresent(Bool.self, forKey: .paused) ?? false
+        self.pausedRemainingSecs = try c.decodeIfPresent(Int.self, forKey: .pausedRemainingSecs)
+        self.nextPhase = try c.decodeIfPresent(String.self, forKey: .nextPhase)
+        self.awaitingAdvance = try c.decodeIfPresent(Bool.self, forKey: .awaitingAdvance) ?? false
+        self.project = try c.decodeIfPresent(String.self, forKey: .project)
+    }
+
+    public func remainingSecs(now: Date = Date()) -> Int? {
+        if paused {
+            return pausedRemainingSecs
+        }
+        guard let endsAt else { return nil }
+        return max(0, Int(endsAt.timeIntervalSince(now)))
+    }
+
+    public func elapsedSecs(now: Date = Date()) -> Int {
+        max(0, Int(now.timeIntervalSince(startedAt)))
+    }
+}
+
+public struct SystemSummary: Codable, Sendable, Equatable, Identifiable {
+    public var id: String { name }
+    public let name: String
+    public let description: String?
+    public let isDefault: Bool
+    public let phases: [String]
+
+    public init(
+        name: String,
+        description: String? = nil,
+        isDefault: Bool = false,
+        phases: [String] = []
+    ) {
+        self.name = name
+        self.description = description
+        self.isDefault = isDefault
+        self.phases = phases
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case name
+        case description
+        case isDefault = "is_default"
+        case phases
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.name = try c.decode(String.self, forKey: .name)
+        self.description = try c.decodeIfPresent(String.self, forKey: .description)
+        self.isDefault = try c.decodeIfPresent(Bool.self, forKey: .isDefault) ?? false
+        self.phases = try c.decodeIfPresent([String].self, forKey: .phases) ?? []
+    }
+}
+
 public struct StatusResponse: Codable, Sendable, Equatable {
     public let running: TimeEntry?
     public let elapsedSecs: Int?
     public let todayTotalSecs: Int
     public let daemon: DaemonInfo
+    public let activeSystem: ActiveSystemState?
 
     public init(
         running: TimeEntry?,
         elapsedSecs: Int?,
         todayTotalSecs: Int,
-        daemon: DaemonInfo
+        daemon: DaemonInfo,
+        activeSystem: ActiveSystemState? = nil
     ) {
         self.running = running
         self.elapsedSecs = elapsedSecs
         self.todayTotalSecs = todayTotalSecs
         self.daemon = daemon
+        self.activeSystem = activeSystem
     }
 
     enum CodingKeys: String, CodingKey {
@@ -213,6 +337,16 @@ public struct StatusResponse: Codable, Sendable, Equatable {
         case elapsedSecs = "elapsed_secs"
         case todayTotalSecs = "today_total_secs"
         case daemon
+        case activeSystem = "active_system"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.running = try c.decodeIfPresent(TimeEntry.self, forKey: .running)
+        self.elapsedSecs = try c.decodeIfPresent(Int.self, forKey: .elapsedSecs)
+        self.todayTotalSecs = try c.decode(Int.self, forKey: .todayTotalSecs)
+        self.daemon = try c.decode(DaemonInfo.self, forKey: .daemon)
+        self.activeSystem = try c.decodeIfPresent(ActiveSystemState.self, forKey: .activeSystem)
     }
 }
 
@@ -221,17 +355,23 @@ public struct UiSnapshot: Codable, Sendable, Equatable {
     public let todayEntries: [TimeEntry]
     public let recentProjects: [String]
     public let lua: LuaStatus
+    public let activeSystem: ActiveSystemState?
+    public let availableSystems: [SystemSummary]
 
     public init(
         status: StatusResponse,
         todayEntries: [TimeEntry],
         recentProjects: [String],
-        lua: LuaStatus
+        lua: LuaStatus,
+        activeSystem: ActiveSystemState? = nil,
+        availableSystems: [SystemSummary] = []
     ) {
         self.status = status
         self.todayEntries = todayEntries
         self.recentProjects = recentProjects
         self.lua = lua
+        self.activeSystem = activeSystem
+        self.availableSystems = availableSystems
     }
 
     enum CodingKeys: String, CodingKey {
@@ -239,6 +379,18 @@ public struct UiSnapshot: Codable, Sendable, Equatable {
         case todayEntries = "today_entries"
         case recentProjects = "recent_projects"
         case lua
+        case activeSystem = "active_system"
+        case availableSystems = "available_systems"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.status = try c.decode(StatusResponse.self, forKey: .status)
+        self.todayEntries = try c.decode([TimeEntry].self, forKey: .todayEntries)
+        self.recentProjects = try c.decode([String].self, forKey: .recentProjects)
+        self.lua = try c.decode(LuaStatus.self, forKey: .lua)
+        self.activeSystem = try c.decodeIfPresent(ActiveSystemState.self, forKey: .activeSystem)
+        self.availableSystems = try c.decodeIfPresent([SystemSummary].self, forKey: .availableSystems) ?? []
     }
 }
 

@@ -49,6 +49,9 @@ qp start <project> [-t <tag>...] [-m <note>] [--force]
 qp stop [-m <note>] [--reason <reason>]
 qp switch <project> [-t <tag>...] [-m <note>]
 qp status [--format "{project} ({elapsed})"] [--json]
+qp system list [--json]
+qp system start [name] [project] [-p <project>] [-t <tag>...] [-m <note>]
+qp system status | pause | resume | skip | stop
 qp log [--today | --week | --project <p>] [--json]
 qp edit <id> [--project <p>] [--note <note>]
 qp delete <id>
@@ -77,6 +80,10 @@ qp tui
 | `x` | Delete selected entry (with confirmation) |
 | `/` | Filter entries / events (`Esc` to clear) |
 | `d` / `w` / `m` | Day / Week / Month range (Summary tab) |
+| `p` | Open time system picker |
+| `P` | Pause or resume active time system |
+| `]` / `>` | Skip / advance to next time system phase |
+| `S` | Stop active time system |
 | `r` | Hot-reload `init.lua` |
 | `?` | Toggle help overlay |
 | `q` / `Ctrl-C` | Quit |
@@ -87,9 +94,47 @@ qp tui
 
 `QuarterPassed.app` lives in the macOS menu bar, bundles `qp` inside `Contents/MacOS/qp`, and connects over the local Unix socket:
 
-- Displays the active project and live elapsed timer in the menu bar.
+- Displays the active project, live elapsed timer, or active time system countdown (`Break 24:15`, `acme/api · 24:15`, `⏸ 15:00`) in the menu bar.
+- Active time system phase card with Pause/Resume, Skip/Next, and Stop buttons, plus one-click preset pills when idle.
 - Quick-start / switch input (`project #tag1 #tag2`), recent projects one-click switch, today's entries, and one-click `init.lua` open/reload.
 - Supports Launch at Login (`SMAppService`).
+
+---
+
+## Time Systems
+
+Quarter Passed ships with scriptable Lua time systems (`30-30`, `pomodoro`, `52-17`, `ultradian`/`90-20`, `flowtime`) that coordinate work/break phases with your time entries and notify across the CLI, TUI, and macOS menu bar app.
+
+```sh
+# List available time systems (* marks default)
+qp system list
+
+# Start the 30-30 cadence while tracking a project
+qp system start 30-30 acme/api -t focus
+
+# Inspect, pause, resume, skip phase, or stop
+qp system status
+qp system pause && qp system resume
+qp system skip
+qp system stop
+
+# Custom status bar format tokens: {system}, {phase}, {phase_kind}, {phase_remaining}
+qp status --format "{project} [{system}:{phase} {phase_remaining}]"
+```
+
+Configure defaults, customize presets, or define your own state machine in `~/.config/quarter-passed/init.lua`:
+
+```lua
+local systems = require("qp.systems")
+qp.system.use("30-30")
+
+qp.system.define("pomodoro", systems.pomodoro({
+    work = "25m",
+    short_break = "5m",
+    long_break = "20m",
+    rounds = 4,
+}))
+```
 
 ---
 

@@ -7,7 +7,9 @@ use std::time::{Duration, Instant};
 
 use qp_core::client::QpClient;
 use qp_core::protocol::EventEnvelope;
-use qp_core::types::{StatusResponse, SummaryReport, TimeEntry};
+use qp_core::types::{
+    ActiveSystemState, StatusResponse, SummaryReport, SystemPhaseKind, SystemSummary, TimeEntry,
+};
 use tempfile::TempDir;
 
 struct IsolatedEnv {
@@ -191,4 +193,72 @@ fn e2e_cli_lifecycle_watch_and_reload() {
     // Daemon must still respond to status
     let still_alive = env.run_ok(&["status", "--json"]);
     let _: StatusResponse = serde_json::from_str(&still_alive).unwrap();
+}
+
+#[test]
+fn e2e_cli_time_systems_lifecycle() {
+    let env = IsolatedEnv::new();
+
+    // 1. system list --json returns built-in presets including 30-30 and pomodoro
+    let list_json = env.run_ok(&["system", "list", "--json"]);
+    let systems: Vec<SystemSummary> = serde_json::from_str(&list_json).unwrap();
+    assert!(systems.iter().any(|s| s.name == "30-30"));
+    assert!(systems.iter().any(|s| s.name == "pomodoro"));
+
+    // 2. system start 30-30 acme/focus -t deep starts work phase and tracks entry
+    let start_json = env.run_ok(&[
+        "system",
+        "start",
+        "30-30",
+        "acme/focus",
+        "-t",
+        "deep",
+        "--json",
+    ]);
+    let started: ActiveSystemState = serde_json::from_str(&start_json).unwrap();
+    assert_eq!(started.system, "30-30");
+    assert_eq!(started.phase, "work");
+    assert_eq!(started.kind, SystemPhaseKind::Work);
+    assert_eq!(started.round, 1);
+    assert!(!started.paused);
+
+    // 3. qp status displays 30-30 and template tokens work
+    let status_human = env.run_ok(&["status"]);
+    assert!(
+        status_human.contains("30-30"),
+        "expected 30-30 in status output, got:\n{status_human}"
+    );
+    let status_tpl = env.run_ok(&["status", "--format", "{system}:{phase}:{phase_kind}"]);
+    assert_eq!(status_tpl.trim(), "30-30:work:work");
+
+    // 4. pause and resume
+    let paused_json = env.run_ok(&["system", "pause", "--json"]);
+    let paused: ActiveSystemState = serde_json::from_str(&paused_json).unwrap();
+    assert!(paused.paused);
+
+    let resumed_json = env.run_ok(&["system", "resume", "--json"]);
+    let resumed: ActiveSystemState = serde_json::from_str(&resumed_json).unwrap();
+    assert!(!resumed.paused);
+
+    // 5. skip transitions to break and auto-stops the running work entry
+    let skipped_json = env.run_ok(&["system", "skip", "--json"]);
+    let skipped: ActiveSystemState = serde_json::from_str(&skipped_json).unwrap();
+    assert_eq!(skipped.phase, "break");
+    assert_eq!(skipped.kind, SystemPhaseKind::Break);
+
+    let after_skip_status: StatusResponse =
+        serde_json::from_str(&env.run_ok(&["status", "--json"])).unwrap();
+    assert!(
+        after_skip_status.running.is_none(),
+        "expected work entry to be auto-stopped on break phase"
+    );
+
+    // 6. stop clears active system
+    let stopped_json = env.run_ok(&["system", "stop", "--json"]);
+    let stopped: Option<ActiveSystemState> = serde_json::from_str(&stopped_json).unwrap();
+    assert!(stopped.is_some());
+
+    let final_status_json = env.run_ok(&["system", "status", "--json"]);
+    let final_status: Option<ActiveSystemState> = serde_json::from_str(&final_status_json).unwrap();
+    assert!(final_status.is_none());
 }

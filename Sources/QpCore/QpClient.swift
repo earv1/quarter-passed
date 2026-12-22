@@ -33,6 +33,13 @@ private struct StopParams: Encodable {
 private struct SwitchParams: Encodable {
     let entry: NewEntryParams
 }
+private struct SystemStartParams: Encodable {
+    let system: String?
+    let project: String?
+    let tags: [String]
+    let note: String?
+}
+
 
 private struct EmitRequestPayload: Encodable {
     let type: String
@@ -173,6 +180,49 @@ public final class QpClient: @unchecked Sendable {
         let req = RpcRequestPayload(method: "reload", params: EmptyParams())
         return try RustBridge.callHandleJSON(handle, qp_client_rpc, req: req)
     }
+    public func systemList() throws -> [SystemSummary] {
+        let req = RpcRequestPayload(method: "system.list", params: EmptyParams())
+        return try RustBridge.callHandleJSON(handle, qp_client_rpc, req: req)
+    }
+
+    public func systemStatus() throws -> ActiveSystemState? {
+        let req = RpcRequestPayload(method: "system.status", params: EmptyParams())
+        return try RustBridge.callHandleOptionalJSON(handle, qp_client_rpc, req: req)
+    }
+
+    public func systemStart(
+        system: String?,
+        project: String? = nil,
+        tags: [String] = [],
+        note: String? = nil
+    ) throws -> ActiveSystemState {
+        let req = RpcRequestPayload(
+            method: "system.start",
+            params: SystemStartParams(system: system, project: project, tags: tags, note: note)
+        )
+        return try RustBridge.callHandleJSON(handle, qp_client_rpc, req: req)
+    }
+
+    public func systemSkip() throws -> ActiveSystemState {
+        let req = RpcRequestPayload(method: "system.skip", params: EmptyParams())
+        return try RustBridge.callHandleJSON(handle, qp_client_rpc, req: req)
+    }
+
+    public func systemPause() throws -> ActiveSystemState {
+        let req = RpcRequestPayload(method: "system.pause", params: EmptyParams())
+        return try RustBridge.callHandleJSON(handle, qp_client_rpc, req: req)
+    }
+
+    public func systemResume() throws -> ActiveSystemState {
+        let req = RpcRequestPayload(method: "system.resume", params: EmptyParams())
+        return try RustBridge.callHandleJSON(handle, qp_client_rpc, req: req)
+    }
+
+    public func systemStop() throws -> ActiveSystemState? {
+        let req = RpcRequestPayload(method: "system.stop", params: EmptyParams())
+        return try RustBridge.callHandleOptionalJSON(handle, qp_client_rpc, req: req)
+    }
+
 
     @discardableResult
     public func emit(

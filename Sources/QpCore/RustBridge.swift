@@ -139,6 +139,34 @@ enum RustBridge {
         }
     }
 
+    static func decodeOptionalEnvelope<Res: Decodable>(_ ptr: UnsafeMutablePointer<CChar>?) throws -> Res? {
+        guard let ptr else {
+            throw RustFFIError(kind: "null_response", message: "FFI returned null pointer")
+        }
+        defer { qp_string_free(ptr) }
+        let jsonStr = String(cString: ptr)
+        let data = Data(jsonStr.utf8)
+        let env = try makeDecoder().decode(RustEnvelope<Res>.self, from: data)
+        if let err = env.err {
+            throw RustFFIError(kind: err.kind, message: err.message)
+        }
+        return env.ok
+    }
+
+    static func callHandleOptionalJSON<Req: Encodable, Res: Decodable>(
+        _ handle: OpaquePointer,
+        _ fn: (OpaquePointer?, UnsafePointer<CChar>?) -> UnsafeMutablePointer<CChar>?,
+        req: Req
+    ) throws -> Res? {
+        let data = try makeEncoder().encode(req)
+        guard let reqStr = String(data: data, encoding: .utf8) else {
+            throw RustFFIError(kind: "encode", message: "Failed to encode request as UTF-8")
+        }
+        return try reqStr.withCString { cStr in
+            try decodeOptionalEnvelope(fn(handle, cStr))
+        }
+    }
+
     static func callHandleVoidJSON<Res: Decodable>(
         _ handle: OpaquePointer,
         _ fn: (OpaquePointer?) -> UnsafeMutablePointer<CChar>?

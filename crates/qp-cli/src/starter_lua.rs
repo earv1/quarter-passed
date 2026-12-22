@@ -2,6 +2,7 @@
 
 pub const STARTER_INIT_LUA: &str = r#"-- Quarter Passed configuration (~/.config/quarter-passed/init.lua)
 local qp = require("qp")
+local systems = require("qp.systems")
 
 qp.setup({
     tick_interval = "15m",
@@ -12,6 +13,9 @@ qp.setup({
         bind = "127.0.0.1:4715",
     },
 })
+
+-- Time system (built-in presets: "30-30", "pomodoro", "52-17", "ultradian", "90-20", "flowtime")
+-- qp.system.use("30-30")
 
 -- Example: guard or enrich entries before they start
 -- qp.before("entry.start", function(ctx)
