@@ -9,8 +9,9 @@ use qp_core::paths::QpPaths;
 use qp_core::protocol::{events, hooks, EventEnvelope};
 use qp_core::store::Store;
 use qp_core::types::{
-    DaemonInfo, EntryFilter, EntryPatch, ExportFormat, LuaStatus, NewEntry, RoundingMode,
-    StatusResponse, SummaryGroupBy, TimeEntry, UiSnapshot,
+    ActiveSystemState, DaemonInfo, EntryFilter, EntryPatch, ExportFormat, LuaStatus, NewEntry,
+    RoundingMode, StatusResponse, SummaryGroupBy, SystemStartParams, SystemSummary, TimeEntry,
+    UiSnapshot,
 };
 use qp_core::QpError;
 use qp_lua::{BeforeOutcome, LuaCommand, LuaConfig, TimerSpec};
@@ -21,6 +22,7 @@ use tokio::sync::{broadcast, mpsc as tokio_mpsc};
 use crate::actions::ActionExecutor;
 use crate::bus::EventBus;
 use crate::lua_host::{LuaHostHandle, QueuedLuaCommand};
+use crate::system::SystemController;
 
 pub const MAX_LUA_RECURSION_DEPTH: u8 = 8;
 
@@ -36,7 +38,7 @@ pub struct ReloadUpdate {
 pub struct DaemonEngine {
     store: Arc<Mutex<Store>>,
     bus: Arc<EventBus>,
-    lua_host: LuaHostHandle,
+    pub(crate) lua_host: LuaHostHandle,
     actions: Arc<dyn ActionExecutor>,
     paths: QpPaths,
     started_at: Instant,
@@ -45,6 +47,7 @@ pub struct DaemonEngine {
     tz_offset_secs: i32,
     shutdown_tx: broadcast::Sender<()>,
     reload_tx: broadcast::Sender<ReloadUpdate>,
+    pub(crate) system: SystemController,
 }
 
 impl DaemonEngine {
@@ -57,6 +60,9 @@ impl DaemonEngine {
         paths: QpPaths,
         initial_config: LuaConfig,
         tz_offset_secs: i32,
+        active_system_mirror: Arc<RwLock<Option<ActiveSystemState>>>,
+        initial_systems: Vec<SystemSummary>,
+        initial_default_system: Option<String>,
     ) -> Self {
         let (shutdown_tx, _) = broadcast::channel(16);
         let (reload_tx, _) = broadcast::channel(32);
@@ -72,6 +78,11 @@ impl DaemonEngine {
             tz_offset_secs,
             shutdown_tx,
             reload_tx,
+            system: SystemController::new(
+                active_system_mirror,
+                initial_systems,
+                initial_default_system,
+            ),
         }
     }
 
@@ -272,9 +283,101 @@ impl DaemonEngine {
                     );
                     return;
                 }
-                if let Err(err) = self.emit_event_inner(event_type, "lua".to_string(), payload, depth + 1) {
+                if let Err(err) =
+                    self.emit_event_inner(event_type, "lua".to_string(), payload, depth + 1)
+                {
                     tracing::warn!(error = %err, "lua qp.emit failed");
                 }
+            }
+            LuaCommand::SystemStart(params) => {
+                if depth >= MAX_LUA_RECURSION_DEPTH {
+                    self.publish_lua_error(
+                        "recursion",
+                        format!(
+                            "lua recursion depth limit ({MAX_LUA_RECURSION_DEPTH}) exceeded on qp.system.start"
+                        ),
+                        depth,
+                    );
+                    return;
+                }
+                let engine = Arc::clone(self);
+                tokio::spawn(async move {
+                    if let Err(err) = engine.system_start(params, "lua", depth + 1).await {
+                        tracing::warn!(error = %err, "lua qp.system.start failed");
+                    }
+                });
+            }
+            LuaCommand::SystemSkip => {
+                if depth >= MAX_LUA_RECURSION_DEPTH {
+                    self.publish_lua_error(
+                        "recursion",
+                        format!(
+                            "lua recursion depth limit ({MAX_LUA_RECURSION_DEPTH}) exceeded on qp.system.skip"
+                        ),
+                        depth,
+                    );
+                    return;
+                }
+                let engine = Arc::clone(self);
+                tokio::spawn(async move {
+                    if let Err(err) = engine.system_skip("lua", depth + 1).await {
+                        tracing::warn!(error = %err, "lua qp.system.skip failed");
+                    }
+                });
+            }
+            LuaCommand::SystemPause => {
+                if depth >= MAX_LUA_RECURSION_DEPTH {
+                    self.publish_lua_error(
+                        "recursion",
+                        format!(
+                            "lua recursion depth limit ({MAX_LUA_RECURSION_DEPTH}) exceeded on qp.system.pause"
+                        ),
+                        depth,
+                    );
+                    return;
+                }
+                let engine = Arc::clone(self);
+                tokio::spawn(async move {
+                    if let Err(err) = engine.system_pause("lua", depth + 1).await {
+                        tracing::warn!(error = %err, "lua qp.system.pause failed");
+                    }
+                });
+            }
+            LuaCommand::SystemResume => {
+                if depth >= MAX_LUA_RECURSION_DEPTH {
+                    self.publish_lua_error(
+                        "recursion",
+                        format!(
+                            "lua recursion depth limit ({MAX_LUA_RECURSION_DEPTH}) exceeded on qp.system.resume"
+                        ),
+                        depth,
+                    );
+                    return;
+                }
+                let engine = Arc::clone(self);
+                tokio::spawn(async move {
+                    if let Err(err) = engine.system_resume("lua", depth + 1).await {
+                        tracing::warn!(error = %err, "lua qp.system.resume failed");
+                    }
+                });
+            }
+            LuaCommand::SystemStop => {
+                if depth >= MAX_LUA_RECURSION_DEPTH {
+                    self.publish_lua_error(
+                        "recursion",
+                        format!(
+                            "lua recursion depth limit ({MAX_LUA_RECURSION_DEPTH}) exceeded on qp.system.stop"
+                        ),
+                        depth,
+                    );
+                    return;
+                }
+                let engine = Arc::clone(self);
+                tokio::spawn(async move {
+                    if let Err(err) = engine.system_stop(None, "lua", depth + 1).await {
+                        tracing::warn!(error = %err, "lua qp.system.stop failed");
+                    }
+                });
             }
         }
     }
@@ -326,7 +429,9 @@ impl DaemonEngine {
             }
             "start" => {
                 let (entry, auto_stop) = parse_start_params(params)?;
-                let started = self.start_entry_inner(entry, auto_stop, "daemon", 0).await?;
+                let started = self
+                    .start_entry_inner(entry, auto_stop, "daemon", 0)
+                    .await?;
                 to_json(&started)
             }
             "stop" => {
@@ -343,7 +448,9 @@ impl DaemonEngine {
             }
             "edit" => {
                 let req: EditParams = decode_params(params)?;
-                let updated = self.edit_entry_inner(req.id, req.patch, "daemon", 0).await?;
+                let updated = self
+                    .edit_entry_inner(req.id, req.patch, "daemon", 0)
+                    .await?;
                 to_json(&updated)
             }
             "delete" => {
@@ -361,7 +468,9 @@ impl DaemonEngine {
             }
             "report" => {
                 let req: ReportParams = decode_params_or_default(params)?;
-                let rounding = req.rounding.unwrap_or_else(|| self.active_config().rounding);
+                let rounding = req
+                    .rounding
+                    .unwrap_or_else(|| self.active_config().rounding);
                 let report = {
                     let store = self.lock_store()?;
                     store.summarize(
@@ -406,6 +515,35 @@ impl DaemonEngine {
                 let status = self.reload_config().await?;
                 to_json(&status)
             }
+            "system.list" => {
+                let systems = self.system_list();
+                to_json(&systems)
+            }
+            "system.status" => {
+                let active = self.system_status();
+                to_json(&active)
+            }
+            "system.start" => {
+                let req: SystemStartParams = decode_params_or_default(params)?;
+                let active = self.system_start(req, "daemon", 0).await?;
+                to_json(&active)
+            }
+            "system.skip" => {
+                let active = self.system_skip("daemon", 0).await?;
+                to_json(&active)
+            }
+            "system.pause" => {
+                let active = self.system_pause("daemon", 0).await?;
+                to_json(&active)
+            }
+            "system.resume" => {
+                let active = self.system_resume("daemon", 0).await?;
+                to_json(&active)
+            }
+            "system.stop" => {
+                let stopped = self.system_stop(None, "daemon", 0).await?;
+                to_json(&stopped)
+            }
             "shutdown" => {
                 self.request_shutdown();
                 Ok(json!({ "ok": true }))
@@ -430,6 +568,7 @@ impl DaemonEngine {
             elapsed_secs,
             today_total_secs,
             daemon: self.daemon_info(),
+            active_system: self.system_status(),
         })
     }
 
@@ -444,11 +583,14 @@ impl DaemonEngine {
             (running, today_total_secs, today_entries, recent_projects)
         };
         let elapsed_secs = running.as_ref().map(|e| e.duration_secs(now));
+        let active_system = self.system_status();
+        let available_systems = self.system_list();
         let status = StatusResponse {
             running,
             elapsed_secs,
             today_total_secs,
             daemon: self.daemon_info(),
+            active_system: active_system.clone(),
         };
         let lua = self.lua_host.status().await;
         Ok(UiSnapshot {
@@ -456,6 +598,8 @@ impl DaemonEngine {
             today_entries,
             recent_projects,
             lua,
+            active_system,
+            available_systems,
         })
     }
 
@@ -465,6 +609,8 @@ impl DaemonEngine {
                 if let Ok(mut guard) = self.active_config.write() {
                     *guard = outcome.config.clone();
                 }
+                self.on_systems_reloaded(outcome.systems, outcome.default_system)
+                    .await;
                 let _ = self.reload_tx.send(ReloadUpdate {
                     config: outcome.config,
                     timers: outcome.timers,
@@ -485,7 +631,7 @@ impl DaemonEngine {
         }
     }
 
-    async fn start_entry_inner(
+    pub(crate) async fn start_entry_inner(
         self: &Arc<Self>,
         entry: NewEntry,
         auto_stop: bool,
@@ -528,7 +674,7 @@ impl DaemonEngine {
         Ok(started)
     }
 
-    async fn stop_entry_inner(
+    pub(crate) async fn stop_entry_inner(
         self: &Arc<Self>,
         note: Option<String>,
         ended_at: Option<DateTime<Utc>>,
@@ -614,7 +760,10 @@ impl DaemonEngine {
 
         let start_ctx = serde_json::to_value(&entry)
             .map_err(|e| QpError::Protocol(format!("failed to serialize switch ctx: {e}")))?;
-        let (outcome, errs) = self.lua_host.run_before(hooks::ENTRY_START, start_ctx).await;
+        let (outcome, errs) = self
+            .lua_host
+            .run_before(hooks::ENTRY_START, start_ctx)
+            .await;
         for err in errs {
             self.publish_lua_error("before", err, depth);
         }
@@ -689,8 +838,9 @@ impl DaemonEngine {
             }
         };
         let modified_patch: EntryPatch = match modified_ctx.get("patch") {
-            Some(v) => serde_json::from_value(v.clone())
-                .map_err(|e| QpError::Lua(format!("entry.update hook returned invalid patch: {e}")))?,
+            Some(v) => serde_json::from_value(v.clone()).map_err(|e| {
+                QpError::Lua(format!("entry.update hook returned invalid patch: {e}"))
+            })?,
             None => EntryPatch::default(),
         };
 

@@ -236,7 +236,11 @@ struct RpcBody {
 
 async fn post_rpc_handler(State(state): State<HttpState>, Json(body): Json<RpcBody>) -> Response {
     match state.engine.handle_rpc(&body.method, body.params).await {
-        Ok(result) => (StatusCode::OK, Json(json!({ "ok": true, "result": result }))).into_response(),
+        Ok(result) => (
+            StatusCode::OK,
+            Json(json!({ "ok": true, "result": result })),
+        )
+            .into_response(),
         Err(err) => qp_error_response(err),
     }
 }
@@ -244,9 +248,9 @@ async fn post_rpc_handler(State(state): State<HttpState>, Json(body): Json<RpcBo
 fn qp_error_response(err: QpError) -> Response {
     let status = match &err {
         QpError::NotFound(_) => StatusCode::NOT_FOUND,
-        QpError::AlreadyRunning { .. }
-        | QpError::NotRunning
-        | QpError::RejectedByHook { .. } => StatusCode::CONFLICT,
+        QpError::AlreadyRunning { .. } | QpError::NotRunning | QpError::RejectedByHook { .. } => {
+            StatusCode::CONFLICT
+        }
         QpError::InvalidInput(_) | QpError::Protocol(_) | QpError::Lua(_) => {
             StatusCode::BAD_REQUEST
         }
@@ -299,10 +303,7 @@ impl RunningHttpServer {
     }
 }
 
-async fn try_start_http(
-    engine: &Arc<DaemonEngine>,
-    cfg: &HttpConfig,
-) -> Option<RunningHttpServer> {
+async fn try_start_http(engine: &Arc<DaemonEngine>, cfg: &HttpConfig) -> Option<RunningHttpServer> {
     if !cfg.enabled {
         engine.set_http_bind(None);
         return None;

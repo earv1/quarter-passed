@@ -4,7 +4,10 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use qp_core::types::{EntryFilter, NewEntry, RoundingMode, SummaryGroupBy, SummaryReport, TimeEntry};
+use qp_core::types::{
+    ActiveSystemState, EntryFilter, NewEntry, RoundingMode, SummaryGroupBy, SummaryReport,
+    SystemStartParams, TimeEntry,
+};
 use serde::{Deserialize, Serialize};
 
 pub const DEFAULT_HTTP_BIND: &str = "127.0.0.1:4715";
@@ -105,6 +108,11 @@ pub enum LuaCommand {
         level: String,
         message: String,
     },
+    SystemStart(SystemStartParams),
+    SystemSkip,
+    SystemPause,
+    SystemResume,
+    SystemStop,
 }
 
 pub trait LuaBridge: Send + Sync {
@@ -116,6 +124,9 @@ pub trait LuaBridge: Send + Sync {
         group_by: SummaryGroupBy,
         rounding: Option<RoundingMode>,
     ) -> Result<SummaryReport, String>;
+    fn active_system(&self) -> Result<Option<ActiveSystemState>, String> {
+        Ok(None)
+    }
     fn enqueue_command(&self, cmd: LuaCommand);
 }
 

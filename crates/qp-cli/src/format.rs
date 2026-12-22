@@ -5,7 +5,11 @@ use qp_core::duration::{format_hms, format_human};
 use qp_core::protocol::EventEnvelope;
 use qp_core::types::{LuaStatus, StatusResponse, SummaryReport, TimeEntry};
 
-pub fn format_status(status: &StatusResponse, template: Option<&str>, now: DateTime<Utc>) -> String {
+pub fn format_status(
+    status: &StatusResponse,
+    template: Option<&str>,
+    now: DateTime<Utc>,
+) -> String {
     if let Some(tpl) = template {
         return format_status_template(status, tpl, now);
     }
@@ -77,7 +81,10 @@ pub fn format_log(entries: &[TimeEntry], now: DateTime<Utc>) -> String {
 
     let mut lines = Vec::with_capacity(entries.len());
     for entry in entries {
-        let started = entry.started_at.with_timezone(&Local).format("%Y-%m-%d %H:%M");
+        let started = entry
+            .started_at
+            .with_timezone(&Local)
+            .format("%Y-%m-%d %H:%M");
         let ended = match entry.ended_at {
             Some(dt) => dt.with_timezone(&Local).format("%H:%M").to_string(),
             None => "running".to_string(),
@@ -153,10 +160,7 @@ pub fn format_watch_line(event: &EventEnvelope) -> String {
 
 pub fn format_lua_status(status: &LuaStatus) -> String {
     if let Some(ref err) = status.last_error {
-        format!(
-            "Reloaded {} with error: {err}",
-            status.config_path
-        )
+        format!("Reloaded {} with error: {err}", status.config_path)
     } else {
         format!(
             "Reloaded {} ({} hooks, {} timers)",
@@ -195,6 +199,7 @@ mod tests {
                 config_path: "/tmp/init.lua".to_string(),
                 http_bind: None,
             },
+            active_system: None,
         };
 
         let out = format_status_template(

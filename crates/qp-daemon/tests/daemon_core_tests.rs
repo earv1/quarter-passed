@@ -10,9 +10,7 @@ use qp_core::paths::QpPaths;
 use qp_core::protocol::events;
 use qp_core::types::{EntryFilter, EntryPatch, ExportFormat, NewEntry, SummaryGroupBy};
 use qp_core::QpError;
-use qp_daemon::{
-    run_daemon_with_executor, DaemonEngine, DaemonOptions, RecordingActionExecutor,
-};
+use qp_daemon::{run_daemon_with_executor, DaemonEngine, DaemonOptions, RecordingActionExecutor};
 use qp_lua::LuaCommand;
 use serde_json::json;
 use tempfile::TempDir;
@@ -207,7 +205,12 @@ async fn rpc_round_trip_over_unix_socket() {
     let deleted = daemon.client.delete(&started.id).await.unwrap();
     assert_eq!(deleted.id, started.id);
     assert_eq!(
-        daemon.client.log(&EntryFilter::default()).await.unwrap().len(),
+        daemon
+            .client
+            .log(&EntryFilter::default())
+            .await
+            .unwrap()
+            .len(),
         1
     );
 
@@ -331,7 +334,9 @@ end)
 
     // Verify SQLite entry was updated AND enriched by before("entry.start")
     let status = daemon.client.status().await.unwrap();
-    let running = status.running.expect("expected running entry after lua switch");
+    let running = status
+        .running
+        .expect("expected running entry after lua switch");
     assert_eq!(running.project, "git/feat-daemon");
     assert_eq!(running.tags, vec!["git"]);
     assert_eq!(running.meta.get("host"), Some(&json!("test-host")));
@@ -608,12 +613,18 @@ end)
 
     let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
     loop {
-        if daemon.actions.commands().iter().any(|c| {
-            matches!(c, LuaCommand::Log { message, .. } if message == "timer-v1")
-        }) {
+        if daemon
+            .actions
+            .commands()
+            .iter()
+            .any(|c| matches!(c, LuaCommand::Log { message, .. } if message == "timer-v1"))
+        {
             break;
         }
-        assert!(tokio::time::Instant::now() < deadline, "timer-v1 never fired");
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "timer-v1 never fired"
+        );
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
 
@@ -629,12 +640,18 @@ end)
 
     let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
     loop {
-        if daemon.actions.commands().iter().any(|c| {
-            matches!(c, LuaCommand::Log { message, .. } if message == "timer-v2")
-        }) {
+        if daemon
+            .actions
+            .commands()
+            .iter()
+            .any(|c| matches!(c, LuaCommand::Log { message, .. } if message == "timer-v2"))
+        {
             break;
         }
-        assert!(tokio::time::Instant::now() < deadline, "timer-v2 never fired");
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "timer-v2 never fired"
+        );
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
 
@@ -643,7 +660,9 @@ end)
     tokio::time::sleep(Duration::from_millis(160)).await;
     let lingering = daemon.actions.commands();
     assert!(
-        !lingering.iter().any(|c| matches!(c, LuaCommand::Log { message, .. } if message == "timer-v1")),
+        !lingering
+            .iter()
+            .any(|c| matches!(c, LuaCommand::Log { message, .. } if message == "timer-v1")),
         "old timer-v1 still fired after reload: {lingering:?}"
     );
 

@@ -71,7 +71,10 @@ impl QpPaths {
         let socket_file = if let Some(sock) = non_empty("QP_SOCKET") {
             PathBuf::from(sock)
         } else if let Some(runtime_dir) = non_empty("XDG_RUNTIME_DIR") {
-            let candidate = format!("{}/quarter-passed/qp.sock", runtime_dir.trim_end_matches('/'));
+            let candidate = format!(
+                "{}/quarter-passed/qp.sock",
+                runtime_dir.trim_end_matches('/')
+            );
             if candidate.len() <= MAX_RUNTIME_SOCKET_LEN {
                 PathBuf::from(candidate)
             } else {
@@ -227,10 +230,7 @@ mod tests {
         ]))
         .unwrap();
 
-        assert_eq!(
-            paths.socket_file,
-            PathBuf::from("/tmp/qp-test/custom.sock")
-        );
+        assert_eq!(paths.socket_file, PathBuf::from("/tmp/qp-test/custom.sock"));
         assert_eq!(paths.pid_file, PathBuf::from("/tmp/qp-test/qp.pid"));
     }
 

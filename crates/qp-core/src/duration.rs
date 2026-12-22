@@ -25,9 +25,9 @@ pub fn parse_duration(s: &str) -> Result<Duration, QpError> {
         while i < bytes.len() && bytes[i].is_ascii_digit() {
             i += 1;
         }
-        let value: u64 = input[num_start..i].parse().map_err(|_| {
-            QpError::InvalidInput(format!("duration number overflow in '{input}'"))
-        })?;
+        let value: u64 = input[num_start..i]
+            .parse()
+            .map_err(|_| QpError::InvalidInput(format!("duration number overflow in '{input}'")))?;
 
         let unit_start = i;
         while i < bytes.len() && bytes[i].is_ascii_alphabetic() {
@@ -52,12 +52,12 @@ pub fn parse_duration(s: &str) -> Result<Duration, QpError> {
             }
         };
 
-        let part_ms = value.checked_mul(multiplier_ms).ok_or_else(|| {
-            QpError::InvalidInput(format!("duration overflow in '{input}'"))
-        })?;
-        total_ms = total_ms.checked_add(part_ms).ok_or_else(|| {
-            QpError::InvalidInput(format!("duration overflow in '{input}'"))
-        })?;
+        let part_ms = value
+            .checked_mul(multiplier_ms)
+            .ok_or_else(|| QpError::InvalidInput(format!("duration overflow in '{input}'")))?;
+        total_ms = total_ms
+            .checked_add(part_ms)
+            .ok_or_else(|| QpError::InvalidInput(format!("duration overflow in '{input}'")))?;
     }
 
     Ok(Duration::from_millis(total_ms))

@@ -20,6 +20,13 @@ pub mod events {
     pub const DAEMON_STOPPING: &str = "daemon.stopping";
     pub const CONFIG_RELOADED: &str = "config.reloaded";
     pub const LUA_ERROR: &str = "lua.error";
+    pub const SYSTEM_STARTED: &str = "system.started";
+    pub const SYSTEM_PHASE_CHANGED: &str = "system.phase_changed";
+    pub const SYSTEM_PHASE_ENDING: &str = "system.phase_ending";
+    pub const SYSTEM_PHASE_COMPLETED: &str = "system.phase_completed";
+    pub const SYSTEM_PAUSED: &str = "system.paused";
+    pub const SYSTEM_RESUMED: &str = "system.resumed";
+    pub const SYSTEM_STOPPED: &str = "system.stopped";
 }
 
 pub mod hooks {

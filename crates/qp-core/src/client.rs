@@ -11,17 +11,19 @@ use std::time::{Duration, Instant};
 
 use serde::de::DeserializeOwned;
 use serde_json::json;
-use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader as TokioBufReader};
+use tokio::io::{
+    AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWrite, AsyncWriteExt,
+    BufReader as TokioBufReader,
+};
 use tokio::net::UnixStream as TokioUnixStream;
 use ulid::Ulid;
 
 use crate::paths::QpPaths;
-use crate::protocol::{
-    ClientFrame, EventEnvelope, RpcErrorPayload, ServerFrame, MAX_FRAME_BYTES,
-};
+use crate::protocol::{ClientFrame, EventEnvelope, RpcErrorPayload, ServerFrame, MAX_FRAME_BYTES};
 use crate::types::{
-    EntryFilter, EntryPatch, ExportFormat, LuaStatus, NewEntry, RoundingMode, StatusResponse,
-    SummaryGroupBy, SummaryReport, TimeEntry, UiSnapshot,
+    ActiveSystemState, EntryFilter, EntryPatch, ExportFormat, LuaStatus, NewEntry, RoundingMode,
+    StatusResponse, SummaryGroupBy, SummaryReport, SystemStartParams, SystemSummary, TimeEntry,
+    UiSnapshot,
 };
 use crate::QpError;
 
@@ -224,7 +226,10 @@ impl QpClient {
         self.connect_with_read_timeout(Some(self.timeout))
     }
 
-    fn connect_with_read_timeout(&self, read_timeout: Option<Duration>) -> Result<UnixStream, QpError> {
+    fn connect_with_read_timeout(
+        &self,
+        read_timeout: Option<Duration>,
+    ) -> Result<UnixStream, QpError> {
         let stream = UnixStream::connect(&self.socket_path).map_err(|e| {
             QpError::DaemonUnavailable(format!(
                 "cannot connect to daemon socket {}: {e}",
@@ -246,7 +251,11 @@ impl QpClient {
         parse_pong(read_frame(&mut reader)?)
     }
 
-    pub fn rpc(&self, method: &str, params: serde_json::Value) -> Result<serde_json::Value, QpError> {
+    pub fn rpc(
+        &self,
+        method: &str,
+        params: serde_json::Value,
+    ) -> Result<serde_json::Value, QpError> {
         let mut stream = self.connect()?;
         let frame = ClientFrame::Rpc {
             id: Some(next_request_id()),
@@ -360,6 +369,34 @@ impl QpClient {
         decode_value(self.rpc("reload", json!({}))?)
     }
 
+    pub fn system_list(&self) -> Result<Vec<SystemSummary>, QpError> {
+        decode_value(self.rpc("system.list", json!({}))?)
+    }
+
+    pub fn system_status(&self) -> Result<Option<ActiveSystemState>, QpError> {
+        decode_value(self.rpc("system.status", json!({}))?)
+    }
+
+    pub fn system_start(&self, params: &SystemStartParams) -> Result<ActiveSystemState, QpError> {
+        decode_value(self.rpc("system.start", encode_value(params)?)?)
+    }
+
+    pub fn system_skip(&self) -> Result<ActiveSystemState, QpError> {
+        decode_value(self.rpc("system.skip", json!({}))?)
+    }
+
+    pub fn system_pause(&self) -> Result<ActiveSystemState, QpError> {
+        decode_value(self.rpc("system.pause", json!({}))?)
+    }
+
+    pub fn system_resume(&self) -> Result<ActiveSystemState, QpError> {
+        decode_value(self.rpc("system.resume", json!({}))?)
+    }
+
+    pub fn system_stop(&self) -> Result<Option<ActiveSystemState>, QpError> {
+        decode_value(self.rpc("system.stop", json!({}))?)
+    }
+
     pub fn shutdown(&self) -> Result<(), QpError> {
         self.rpc("shutdown", json!({}))?;
         Ok(())
@@ -429,21 +466,23 @@ impl AsyncQpClient {
     }
 
     async fn connect(&self) -> Result<TokioUnixStream, QpError> {
-        TokioUnixStream::connect(&self.socket_path).await.map_err(|e| {
-            QpError::DaemonUnavailable(format!(
-                "cannot connect to daemon socket {}: {e}",
-                self.socket_path.display()
-            ))
-        })
+        TokioUnixStream::connect(&self.socket_path)
+            .await
+            .map_err(|e| {
+                QpError::DaemonUnavailable(format!(
+                    "cannot connect to daemon socket {}: {e}",
+                    self.socket_path.display()
+                ))
+            })
     }
 
     async fn with_io_timeout<F, T>(&self, fut: F) -> Result<T, QpError>
     where
         F: std::future::Future<Output = Result<T, QpError>>,
     {
-        tokio::time::timeout(self.timeout, fut)
-            .await
-            .map_err(|_| QpError::DaemonUnavailable(format!("request timed out after {:?}", self.timeout)))?
+        tokio::time::timeout(self.timeout, fut).await.map_err(|_| {
+            QpError::DaemonUnavailable(format!("request timed out after {:?}", self.timeout))
+        })?
     }
 
     pub async fn ping(&self) -> Result<String, QpError> {
@@ -573,7 +612,11 @@ impl AsyncQpClient {
         decode_value(val)
     }
 
-    pub async fn export(&self, filter: &EntryFilter, format: ExportFormat) -> Result<String, QpError> {
+    pub async fn export(
+        &self,
+        filter: &EntryFilter,
+        format: ExportFormat,
+    ) -> Result<String, QpError> {
         let val = self
             .rpc(
                 "export",
@@ -587,11 +630,45 @@ impl AsyncQpClient {
     }
 
     pub async fn recent_projects(&self, limit: usize) -> Result<Vec<String>, QpError> {
-        decode_value(self.rpc("recent_projects", json!({ "limit": limit })).await?)
+        decode_value(
+            self.rpc("recent_projects", json!({ "limit": limit }))
+                .await?,
+        )
     }
 
     pub async fn reload(&self) -> Result<LuaStatus, QpError> {
         decode_value(self.rpc("reload", json!({})).await?)
+    }
+
+    pub async fn system_list(&self) -> Result<Vec<SystemSummary>, QpError> {
+        decode_value(self.rpc("system.list", json!({})).await?)
+    }
+
+    pub async fn system_status(&self) -> Result<Option<ActiveSystemState>, QpError> {
+        decode_value(self.rpc("system.status", json!({})).await?)
+    }
+
+    pub async fn system_start(
+        &self,
+        params: &SystemStartParams,
+    ) -> Result<ActiveSystemState, QpError> {
+        decode_value(self.rpc("system.start", encode_value(params)?).await?)
+    }
+
+    pub async fn system_skip(&self) -> Result<ActiveSystemState, QpError> {
+        decode_value(self.rpc("system.skip", json!({})).await?)
+    }
+
+    pub async fn system_pause(&self) -> Result<ActiveSystemState, QpError> {
+        decode_value(self.rpc("system.pause", json!({})).await?)
+    }
+
+    pub async fn system_resume(&self) -> Result<ActiveSystemState, QpError> {
+        decode_value(self.rpc("system.resume", json!({})).await?)
+    }
+
+    pub async fn system_stop(&self) -> Result<Option<ActiveSystemState>, QpError> {
+        decode_value(self.rpc("system.stop", json!({})).await?)
     }
 
     pub async fn shutdown(&self) -> Result<(), QpError> {
@@ -790,7 +867,9 @@ mod tests {
                                 &ServerFrame::Response {
                                     id,
                                     ok: true,
-                                    result: Some(json!({ "echo_method": method, "params": params })),
+                                    result: Some(
+                                        json!({ "echo_method": method, "params": params }),
+                                    ),
                                     error: None,
                                 },
                             );
@@ -872,10 +951,7 @@ mod tests {
             let mut reader = BufReader::new(stream.try_clone().unwrap());
             match read_client_frame_sync(&mut reader) {
                 ClientFrame::Subscribe { id, patterns } => {
-                    write_server_frame_sync(
-                        &mut stream,
-                        &ServerFrame::Subscribed { id, patterns },
-                    );
+                    write_server_frame_sync(&mut stream, &ServerFrame::Subscribed { id, patterns });
                     write_server_frame_sync(
                         &mut stream,
                         &ServerFrame::Event {

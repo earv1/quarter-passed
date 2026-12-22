@@ -220,9 +220,16 @@ fn run_launchd_action(
                 );
             } else {
                 println!("Service: {LAUNCHD_LABEL} (launchd)");
-                println!("Plist:   {} (exists: {})", plist_path.display(), plist_path.exists());
+                println!(
+                    "Plist:   {} (exists: {})",
+                    plist_path.display(),
+                    plist_path.exists()
+                );
                 println!("Loaded:  {loaded}");
-                println!("Daemon:  {}", if daemon_running { "running" } else { "stopped" });
+                println!(
+                    "Daemon:  {}",
+                    if daemon_running { "running" } else { "stopped" }
+                );
             }
             Ok(())
         }
@@ -310,9 +317,16 @@ fn run_systemd_action(
                 );
             } else {
                 println!("Service: {SYSTEMD_UNIT_NAME} (systemd --user)");
-                println!("Unit:    {} (exists: {})", unit_path.display(), unit_path.exists());
+                println!(
+                    "Unit:    {} (exists: {})",
+                    unit_path.display(),
+                    unit_path.exists()
+                );
                 println!("Active:  {active}");
-                println!("Daemon:  {}", if daemon_running { "running" } else { "stopped" });
+                println!(
+                    "Daemon:  {}",
+                    if daemon_running { "running" } else { "stopped" }
+                );
             }
             Ok(())
         }

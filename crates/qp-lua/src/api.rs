@@ -14,6 +14,7 @@ use qp_core::protocol::hooks;
 use qp_core::types::{EntryFilter, NewEntry, RoundingMode, SummaryGroupBy};
 
 use crate::config::{LuaBridge, LuaCommand, LuaConfig, TimerSpec, DEFAULT_ACTION_TIMEOUT_MS};
+use crate::systems::{register_systems_api, SystemDef};
 
 pub(crate) struct ApiState {
     pub config: LuaConfig,
@@ -21,6 +22,8 @@ pub(crate) struct ApiState {
     pub on_hooks: Vec<(String, Rc<RegistryKey>)>,
     pub timer_specs: Vec<TimerSpec>,
     pub timer_callbacks: HashMap<u64, Rc<RegistryKey>>,
+    pub systems: BTreeMap<String, SystemDef>,
+    pub default_system: Option<String>,
     next_timer_id: u64,
 }
 
@@ -32,6 +35,8 @@ impl ApiState {
             on_hooks: Vec::new(),
             timer_specs: Vec::new(),
             timer_callbacks: HashMap::new(),
+            systems: BTreeMap::new(),
+            default_system: None,
             next_timer_id: 1,
         }
     }
@@ -58,6 +63,7 @@ pub(crate) fn register_qp_module(
     register_http(lua, &qp, Arc::clone(&bridge))?;
     register_log(lua, &qp, Arc::clone(&bridge))?;
     register_timers(lua, &qp, Rc::clone(&state))?;
+    register_systems_api(lua, &qp, Arc::clone(&bridge), Rc::clone(&state))?;
     register_env(lua, &qp, paths)?;
 
     // Bind global `qp`
@@ -81,7 +87,8 @@ fn register_setup(lua: &Lua, qp: &Table, state: Rc<RefCell<ApiState>>) -> mlua::
         let mut st = state.borrow_mut();
 
         if let Some(tick_str) = tbl.get::<Option<String>>("tick_interval")? {
-            let dur = parse_duration(&tick_str).map_err(|e| mlua::Error::RuntimeError(e.to_string()))?;
+            let dur =
+                parse_duration(&tick_str).map_err(|e| mlua::Error::RuntimeError(e.to_string()))?;
             if dur.is_zero() {
                 return Err(mlua::Error::RuntimeError(
                     "tick_interval must be greater than 0".to_string(),
@@ -579,7 +586,10 @@ fn register_env(lua: &Lua, qp: &Table, paths: &QpPaths) -> mlua::Result<()> {
     let env = lua.create_table()?;
     env.set("hostname", get_hostname())?;
     env.set("os", std::env::consts::OS)?;
-    env.set("config_dir", paths.config_dir.to_string_lossy().into_owned())?;
+    env.set(
+        "config_dir",
+        paths.config_dir.to_string_lossy().into_owned(),
+    )?;
     env.set("data_dir", paths.data_dir.to_string_lossy().into_owned())?;
 
     let get_fn = lua.create_function(|_lua, name: String| Ok(std::env::var(name).ok()))?;

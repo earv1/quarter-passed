@@ -67,11 +67,7 @@ mod tests {
     fn ring_buffer_caps_at_200_and_returns_recent_in_order() {
         let bus = EventBus::new();
         for i in 0..250 {
-            bus.publish(EventEnvelope::new(
-                "ext.seq",
-                "test",
-                json!({ "seq": i }),
-            ));
+            bus.publish(EventEnvelope::new("ext.seq", "test", json!({ "seq": i })));
         }
 
         let all = bus.recent(500);

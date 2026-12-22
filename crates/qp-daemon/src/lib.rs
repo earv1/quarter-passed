@@ -9,6 +9,7 @@ pub mod lua_host;
 pub mod runtime;
 pub mod scheduler;
 pub mod server;
+pub mod system;
 
 pub use actions::{ActionExecutor, RealActionExecutor, RecordingActionExecutor};
 pub use bus::EventBus;
@@ -22,3 +23,4 @@ pub use lua_host::{LuaHostHandle, QueuedLuaCommand};
 pub use runtime::{
     run_daemon, run_daemon_with_executor, run_daemon_with_integrations, DaemonOptions,
 };
+pub use system::SystemController;

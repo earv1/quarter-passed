@@ -76,9 +76,7 @@ pub async fn run_tui(socket_path: PathBuf) -> Result<(), QpError> {
     let mut state = AppState::new();
     spawn_effect(TuiEffect::RefreshSnapshot, client.clone(), tx.clone());
 
-    guard
-        .terminal
-        .draw(|f| render(f, &state, Utc::now()))?;
+    guard.terminal.draw(|f| render(f, &state, Utc::now()))?;
 
     while !state.should_quit {
         let Some(action) = rx.recv().await else {
@@ -101,9 +99,7 @@ pub async fn run_tui(socket_path: PathBuf) -> Result<(), QpError> {
             break;
         }
 
-        guard
-            .terminal
-            .draw(|f| render(f, &state, Utc::now()))?;
+        guard.terminal.draw(|f| render(f, &state, Utc::now()))?;
     }
 
     quit_flag.store(true, Ordering::Relaxed);

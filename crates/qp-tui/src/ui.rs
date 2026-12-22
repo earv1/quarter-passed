@@ -79,7 +79,11 @@ fn render_header(frame: &mut Frame, area: Rect, state: &AppState, now: DateTime<
         ])
         .split(inner);
 
-    let running_line = match state.snapshot.as_ref().and_then(|s| s.status.running.as_ref()) {
+    let running_line = match state
+        .snapshot
+        .as_ref()
+        .and_then(|s| s.status.running.as_ref())
+    {
         Some(entry) => {
             let elapsed = format_hms(entry.duration_secs(now));
             let tags = if entry.tags.is_empty() {
@@ -91,7 +95,9 @@ fn render_header(frame: &mut Frame, area: Rect, state: &AppState, now: DateTime<
                 Span::styled("● ", Style::default().fg(Color::Green)),
                 Span::styled(
                     entry.project.clone(),
-                    Style::default().fg(Color::White).add_modifier(Modifier::BOLD),
+                    Style::default()
+                        .fg(Color::White)
+                        .add_modifier(Modifier::BOLD),
                 ),
                 Span::styled(tags, Style::default().fg(Color::Cyan)),
                 Span::raw(" — "),
@@ -105,7 +111,10 @@ fn render_header(frame: &mut Frame, area: Rect, state: &AppState, now: DateTime<
         }
         None => Line::from(vec![
             Span::styled("○ ", Style::default().fg(Color::DarkGray)),
-            Span::styled("Idle — press 'n' to start", Style::default().fg(Color::Gray)),
+            Span::styled(
+                "Idle — press 'n' to start",
+                Style::default().fg(Color::Gray),
+            ),
         ]),
     };
     frame.render_widget(Paragraph::new(running_line), cols[0]);
@@ -127,7 +136,9 @@ fn render_header(frame: &mut Frame, area: Rect, state: &AppState, now: DateTime<
         Span::raw("Today "),
         Span::styled(
             format_human(today_secs),
-            Style::default().fg(Color::White).add_modifier(Modifier::BOLD),
+            Style::default()
+                .fg(Color::White)
+                .add_modifier(Modifier::BOLD),
         ),
         Span::raw("  "),
         conn_span,
@@ -287,7 +298,8 @@ fn render_summary(frame: &mut Frame, area: Rect, state: &AppState) {
 
     if report.buckets.is_empty() {
         frame.render_widget(
-            Paragraph::new("No entries in this period.").style(Style::default().fg(Color::DarkGray)),
+            Paragraph::new("No entries in this period.")
+                .style(Style::default().fg(Color::DarkGray)),
             chunks[1],
         );
         return;
@@ -648,6 +660,7 @@ mod tests {
                     config_path: "/tmp/init.lua".to_string(),
                     http_bind: None,
                 },
+                active_system: None,
             },
             today_entries: vec![running],
             recent_projects: vec!["acme/api".to_string()],
@@ -659,6 +672,8 @@ mod tests {
                 hook_count: 0,
                 timer_count: 0,
             },
+            active_system: None,
+            available_systems: Vec::new(),
         };
         let mut state = AppState::new();
         reduce(&mut state, TuiAction::SnapshotLoaded(Box::new(snap)));

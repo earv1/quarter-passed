@@ -4,7 +4,10 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
 use chrono::{DateTime, Duration, FixedOffset, NaiveDate, TimeZone, Utc};
-use rusqlite::{params, params_from_iter, types::Value as SqlValue, Connection, OpenFlags, OptionalExtension, TransactionBehavior};
+use rusqlite::{
+    params, params_from_iter, types::Value as SqlValue, Connection, OpenFlags, OptionalExtension,
+    TransactionBehavior,
+};
 use ulid::Ulid;
 
 use crate::types::{
@@ -331,7 +334,15 @@ impl Store {
             "UPDATE entries
              SET project = ?1, note = ?2, started_at = ?3, ended_at = ?4, meta = ?5, updated_at = ?6
              WHERE id = ?7",
-            params![project, note, started_ts, ended_ts, meta_json, now_ts, existing.id],
+            params![
+                project,
+                note,
+                started_ts,
+                ended_ts,
+                meta_json,
+                now_ts,
+                existing.id
+            ],
         )
         .map_err(db_err)?;
 
@@ -521,7 +532,9 @@ impl Store {
 
         for entry in &entries {
             let raw_end = entry.ended_at.unwrap_or(now);
-            let start = filter.from.map_or(entry.started_at, |f| entry.started_at.max(f));
+            let start = filter
+                .from
+                .map_or(entry.started_at, |f| entry.started_at.max(f));
             let end = filter.to.map_or(raw_end, |t| raw_end.min(t));
             let clipped_secs = (end - start).num_seconds().max(0);
 
@@ -553,7 +566,8 @@ impl Store {
                         let mut cursor = start;
                         while cursor < end {
                             let local_date = cursor.with_timezone(&offset).date_naive();
-                            let next_day = local_midnight_utc(offset, local_date + Duration::days(1));
+                            let next_day =
+                                local_midnight_utc(offset, local_date + Duration::days(1));
                             let slice_end = end.min(next_day);
                             let slice_secs = (slice_end - cursor).num_seconds().max(0);
                             let day_key = local_date.format("%Y-%m-%d").to_string();
@@ -577,7 +591,11 @@ impl Store {
             })
             .collect();
 
-        buckets.sort_by(|a, b| b.total_secs.cmp(&a.total_secs).then_with(|| a.key.cmp(&b.key)));
+        buckets.sort_by(|a, b| {
+            b.total_secs
+                .cmp(&a.total_secs)
+                .then_with(|| a.key.cmp(&b.key))
+        });
 
         let total_secs = buckets.iter().map(|b| b.total_secs).sum();
         let rounded_total_secs = buckets.iter().map(|b| b.rounded_secs).sum();
@@ -750,8 +768,11 @@ fn fetch_tags_for_entries(
 }
 
 fn replace_entry_tags(conn: &Connection, entry_id: &str, tags: &[String]) -> Result<(), QpError> {
-    conn.execute("DELETE FROM entry_tags WHERE entry_id = ?1", params![entry_id])
-        .map_err(db_err)?;
+    conn.execute(
+        "DELETE FROM entry_tags WHERE entry_id = ?1",
+        params![entry_id],
+    )
+    .map_err(db_err)?;
     if tags.is_empty() {
         return Ok(());
     }
@@ -963,7 +984,11 @@ mod tests {
         store.stop_active(None, Some(t1), t1).unwrap();
 
         store
-            .start_entry(new_entry("client-a/backend", &["db", "api"], None), false, t2)
+            .start_entry(
+                new_entry("client-a/backend", &["db", "api"], None),
+                false,
+                t2,
+            )
             .unwrap();
         store.stop_active(None, Some(t3), t3).unwrap();
 
@@ -1024,7 +1049,13 @@ mod tests {
 
         // Project with None rounding
         let by_proj = store
-            .summarize(&filter, SummaryGroupBy::Project, RoundingMode::None, 0, d2_end)
+            .summarize(
+                &filter,
+                SummaryGroupBy::Project,
+                RoundingMode::None,
+                0,
+                d2_end,
+            )
             .unwrap();
         assert_eq!(by_proj.total_secs, 1260);
         assert_eq!(by_proj.rounded_total_secs, 1260);
@@ -1035,7 +1066,13 @@ mod tests {
 
         // Tag with 6m rounding: 960s -> 1080s (18m), 300s -> 360s (6m)
         let by_tag = store
-            .summarize(&filter, SummaryGroupBy::Tag, RoundingMode::Minutes(6), 0, d2_end)
+            .summarize(
+                &filter,
+                SummaryGroupBy::Tag,
+                RoundingMode::Minutes(6),
+                0,
+                d2_end,
+            )
             .unwrap();
         assert_eq!(by_tag.buckets.len(), 3);
         let untagged = by_tag
@@ -1048,7 +1085,13 @@ mod tests {
 
         // Day with 15m rounding: 960s -> 900s (15m), 300s -> 900s (15m minimum non-zero)
         let by_day = store
-            .summarize(&filter, SummaryGroupBy::Day, RoundingMode::Minutes(15), 0, d2_end)
+            .summarize(
+                &filter,
+                SummaryGroupBy::Day,
+                RoundingMode::Minutes(15),
+                0,
+                d2_end,
+            )
             .unwrap();
         assert_eq!(by_day.buckets.len(), 2);
         assert_eq!(by_day.buckets[0].key, "2026-12-22");
@@ -1083,8 +1126,12 @@ mod tests {
         let (_, e1) = store
             .start_entry(new_entry("alpha", &[], None), false, t0)
             .unwrap();
-        store.switch_entry(new_entry("beta", &[], None), t1).unwrap();
-        store.switch_entry(new_entry("alpha", &[], None), t2).unwrap();
+        store
+            .switch_entry(new_entry("beta", &[], None), t1)
+            .unwrap();
+        store
+            .switch_entry(new_entry("alpha", &[], None), t2)
+            .unwrap();
 
         let recent = store.recent_projects(5).unwrap();
         assert_eq!(recent, vec!["alpha", "beta"]);

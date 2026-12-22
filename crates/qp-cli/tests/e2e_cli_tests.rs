@@ -136,14 +136,7 @@ fn e2e_cli_lifecycle_watch_and_reload() {
     let entries: Vec<TimeEntry> = serde_json::from_str(&log_json).unwrap();
     assert_eq!(entries.len(), 2);
 
-    let report_json = env.run_ok(&[
-        "report",
-        "--by",
-        "project",
-        "--rounding",
-        "15m",
-        "--json",
-    ]);
+    let report_json = env.run_ok(&["report", "--by", "project", "--rounding", "15m", "--json"]);
     let report: SummaryReport = serde_json::from_str(&report_json).unwrap();
     assert_eq!(report.buckets.len(), 2);
 

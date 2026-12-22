@@ -259,10 +259,7 @@ impl RecordingActionExecutor {
     }
 
     pub fn commands(&self) -> Vec<LuaCommand> {
-        self.commands
-            .lock()
-            .map(|g| g.clone())
-            .unwrap_or_default()
+        self.commands.lock().map(|g| g.clone()).unwrap_or_default()
     }
 
     pub fn take_commands(&self) -> Vec<LuaCommand> {

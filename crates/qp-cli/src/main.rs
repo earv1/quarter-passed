@@ -69,7 +69,11 @@ fn run(cli: Cli) -> Result<(), QpError> {
                     .map_err(|e| QpError::Protocol(e.to_string()))?
                 );
             } else {
-                let verb = if started { "Started" } else { "Already running" };
+                let verb = if started {
+                    "Started"
+                } else {
+                    "Already running"
+                };
                 println!(
                     "{verb} daemon (pid {}, socket {})",
                     status.daemon.pid, status.daemon.socket_path
@@ -135,7 +139,10 @@ fn run(cli: Cli) -> Result<(), QpError> {
             if cli.json {
                 print_json(&status)?;
             } else {
-                println!("{}", format_status(&status, args.format.as_deref(), Utc::now()));
+                println!(
+                    "{}",
+                    format_status(&status, args.format.as_deref(), Utc::now())
+                );
             }
             Ok(())
         }
@@ -282,9 +289,8 @@ fn run(cli: Cli) -> Result<(), QpError> {
         Commands::Emit(args) => {
             let client = ensure_client(&paths, cli.no_autostart)?;
             let payload_raw = args.payload_json.as_deref().unwrap_or("{}");
-            let payload: serde_json::Value = serde_json::from_str(payload_raw).map_err(|e| {
-                QpError::InvalidInput(format!("invalid payload JSON: {e}"))
-            })?;
+            let payload: serde_json::Value = serde_json::from_str(payload_raw)
+                .map_err(|e| QpError::InvalidInput(format!("invalid payload JSON: {e}")))?;
             let event = client.emit(&args.event_type, Some(&args.source), payload)?;
             if cli.json {
                 print_json(&event)?;
@@ -369,7 +375,11 @@ fn ensure_client(paths: &QpPaths, no_autostart: bool) -> Result<QpClient, QpErro
     Ok(QpClient::new(paths.socket_file.clone()))
 }
 
-fn run_config_action(action: ConfigAction, paths: &QpPaths, json_mode: bool) -> Result<(), QpError> {
+fn run_config_action(
+    action: ConfigAction,
+    paths: &QpPaths,
+    json_mode: bool,
+) -> Result<(), QpError> {
     match action {
         ConfigAction::Path => {
             if json_mode {
@@ -386,7 +396,11 @@ fn run_config_action(action: ConfigAction, paths: &QpPaths, json_mode: bool) -> 
                     paths.config_file.display()
                 )));
             }
-            if let Some(parent) = paths.config_file.parent().filter(|p| !p.as_os_str().is_empty()) {
+            if let Some(parent) = paths
+                .config_file
+                .parent()
+                .filter(|p| !p.as_os_str().is_empty())
+            {
                 std::fs::create_dir_all(parent)?;
             }
             std::fs::write(&paths.config_file, STARTER_INIT_LUA)?;

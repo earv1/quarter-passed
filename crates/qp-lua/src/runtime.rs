@@ -11,11 +11,15 @@ use mlua::{Function, Lua, LuaSerdeExt, MultiValue, Value};
 use qp_core::glob::glob_matches;
 use qp_core::paths::QpPaths;
 use qp_core::protocol::{events, EventEnvelope};
-use qp_core::types::LuaStatus;
+use qp_core::types::{LuaStatus, SystemSummary};
 
 use crate::api::{register_qp_module, ApiState};
-use crate::config::{LuaBridge, LuaConfig, NoopLuaBridge, TimerSpec};
+use crate::config::{LuaBridge, LuaConfig, NoopLuaBridge, TimerSpec, DEFAULT_LOAD_TIMEOUT_MS};
 use crate::sandbox::{configure_sandbox, run_with_timeout};
+use crate::systems::{
+    register_systems_preload, resolve_phase_for_def, run_hook_for_def, PhaseTransitionInput,
+    ResolvedPhase, SystemBehavior, SystemHookKind,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BeforeOutcome {
@@ -28,6 +32,8 @@ pub struct ReloadOutcome {
     pub config: LuaConfig,
     pub timers: Vec<TimerSpec>,
     pub status: LuaStatus,
+    pub systems: Vec<SystemSummary>,
+    pub default_system: Option<String>,
 }
 
 struct ErrorDispatchGuard<'a>(&'a Cell<bool>);
@@ -90,6 +96,72 @@ impl LuaRuntime {
         self.status.clone()
     }
 
+    pub fn list_systems(&self) -> Vec<SystemSummary> {
+        let st = self.state.borrow();
+        let default_name = st.default_system.as_deref();
+        st.systems
+            .values()
+            .map(|def| def.summary(default_name == Some(def.name.as_str())))
+            .collect()
+    }
+
+    pub fn default_system(&self) -> Option<String> {
+        self.state.borrow().default_system.clone()
+    }
+
+    pub fn system_behavior(&self, name: &str) -> Option<SystemBehavior> {
+        self.state
+            .borrow()
+            .systems
+            .get(name)
+            .map(|def| def.behavior.clone())
+    }
+
+    pub fn resolve_system_phase(
+        &self,
+        system_name: &str,
+        prev: Option<&PhaseTransitionInput>,
+    ) -> Result<ResolvedPhase, String> {
+        let (timeout, phases, next_phase_fn) = {
+            let st = self.state.borrow();
+            let def = st
+                .systems
+                .get(system_name)
+                .ok_or_else(|| format!("unknown time system '{system_name}'"))?;
+            (
+                Duration::from_millis(st.config.handler_timeout_ms),
+                def.phases.clone(),
+                def.next_phase_fn.clone(),
+            )
+        };
+        resolve_phase_for_def(
+            &self.lua,
+            system_name,
+            &phases,
+            next_phase_fn,
+            prev,
+            timeout,
+        )
+    }
+
+    pub fn run_system_hook(
+        &self,
+        system_name: &str,
+        hook: SystemHookKind,
+        payload: &serde_json::Value,
+    ) -> Option<String> {
+        let (key_opt, timeout) = {
+            let st = self.state.borrow();
+            let key = st
+                .systems
+                .get(system_name)
+                .and_then(|def| def.hook_key(hook));
+            (key, Duration::from_millis(st.config.handler_timeout_ms))
+        };
+        let key = key_opt?;
+        run_hook_for_def(&self.lua, system_name, hook, key, payload, timeout)
+    }
+
     pub fn reload_file(&mut self, path: &Path) -> Result<ReloadOutcome, String> {
         let path_str = path.to_string_lossy().into_owned();
 
@@ -109,6 +181,8 @@ impl LuaRuntime {
                 config: self.config(),
                 timers: self.timers(),
                 status: self.status(),
+                systems: self.list_systems(),
+                default_system: self.default_system(),
             });
         }
 
@@ -165,10 +239,16 @@ impl LuaRuntime {
             config,
             timers,
             status: self.status(),
+            systems: self.list_systems(),
+            default_system: self.default_system(),
         })
     }
 
-    pub fn run_before(&self, hook: &str, mut ctx: serde_json::Value) -> (BeforeOutcome, Vec<String>) {
+    pub fn run_before(
+        &self,
+        hook: &str,
+        mut ctx: serde_json::Value,
+    ) -> (BeforeOutcome, Vec<String>) {
         let (matching_keys, timeout) = {
             let st = self.state.borrow();
             let keys: Vec<_> = st
@@ -357,6 +437,15 @@ fn build_fresh_vm(
     let state = Rc::new(RefCell::new(ApiState::new()));
     register_qp_module(&lua, paths, bridge, Rc::clone(&state))
         .map_err(|e| format!("failed to register qp lua module: {e}"))?;
+    register_systems_preload(&lua)
+        .map_err(|e| format!("failed to register qp.systems preload: {e}"))?;
+    let load_timeout = Duration::from_millis(DEFAULT_LOAD_TIMEOUT_MS);
+    run_with_timeout(&lua, load_timeout, || {
+        lua.load(r#"require("qp.systems").register_defaults()"#)
+            .set_name("@qp/register_defaults.lua")
+            .exec()
+    })
+    .map_err(|e| format!("failed to register default time systems: {e}"))?;
     Ok((lua, state))
 }
 
@@ -398,12 +487,7 @@ mod tests {
             let entries = self.query_entries.lock().unwrap();
             let filtered: Vec<TimeEntry> = entries
                 .iter()
-                .filter(|e| {
-                    filter
-                        .project
-                        .as_ref()
-                        .is_none_or(|p| &e.project == p)
-                })
+                .filter(|e| filter.project.as_ref().is_none_or(|p| &e.project == p))
                 .cloned()
                 .collect();
             Ok(filtered)

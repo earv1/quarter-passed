@@ -131,10 +131,8 @@ mod macos_iokit {
     #[link(name = "IOKit", kind = "framework")]
     extern "C" {
         fn IOServiceMatching(name: *const c_char) -> CfDictionaryRef;
-        fn IOServiceGetMatchingService(
-            main_port: MachPort,
-            matching: CfDictionaryRef,
-        ) -> IoService;
+        fn IOServiceGetMatchingService(main_port: MachPort, matching: CfDictionaryRef)
+            -> IoService;
         fn IORegistryEntryCreateCFProperty(
             entry: IoRegistryEntry,
             key: CfStringRef,

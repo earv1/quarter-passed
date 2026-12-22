@@ -370,7 +370,9 @@ pub enum ConfigAction {
     Check,
 }
 
-pub fn parse_meta_kv(items: &[String]) -> Result<serde_json::Map<String, serde_json::Value>, QpError> {
+pub fn parse_meta_kv(
+    items: &[String],
+) -> Result<serde_json::Map<String, serde_json::Value>, QpError> {
     let mut map = serde_json::Map::new();
     for item in items {
         let Some((k, v)) = item.split_once('=') else {
@@ -383,7 +385,10 @@ pub fn parse_meta_kv(items: &[String]) -> Result<serde_json::Map<String, serde_j
                 "invalid --meta '{item}': key cannot be empty"
             )));
         }
-        map.insert(k.trim().to_string(), serde_json::Value::String(v.to_string()));
+        map.insert(
+            k.trim().to_string(),
+            serde_json::Value::String(v.to_string()),
+        );
     }
     Ok(map)
 }

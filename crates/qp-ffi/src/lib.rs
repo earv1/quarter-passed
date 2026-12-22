@@ -12,7 +12,10 @@ use tokio::sync::watch;
 
 use qp_core::client::{ensure_daemon_running, AsyncQpClient, AutoStartConfig, QpClient};
 use qp_core::protocol::EventEnvelope;
-use qp_core::types::{DaemonInfo, LuaStatus, StatusResponse, TimeEntry, UiSnapshot};
+use qp_core::types::{
+    ActiveSystemState, DaemonInfo, LuaStatus, StatusResponse, SystemPhaseKind, SystemSummary,
+    TimeEntry, UiSnapshot,
+};
 use qp_core::{QpError, QpPaths};
 
 pub type QpEventCallbackFn =
@@ -316,6 +319,59 @@ pub extern "C" fn qp_demo_preview_snapshot() -> *mut c_char {
             meta: serde_json::Map::new(),
         };
 
+        let demo_system = ActiveSystemState {
+            system: "30-30".to_string(),
+            phase: "focus".to_string(),
+            kind: SystemPhaseKind::Work,
+            round: 2,
+            started_at: Utc.with_ymd_and_hms(2026, 12, 22, 13, 55, 0).unwrap(),
+            ends_at: Some(Utc.with_ymd_and_hms(2026, 12, 22, 14, 25, 0).unwrap()),
+            paused: false,
+            paused_remaining_secs: None,
+            next_phase: Some("rest".to_string()),
+            awaiting_advance: false,
+            project: Some("quarter-passed".to_string()),
+        };
+
+        let demo_systems = vec![
+            SystemSummary {
+                name: "30-30".to_string(),
+                description: Some("30m focus / 30m rest alternating blocks".to_string()),
+                is_default: true,
+                phases: vec!["focus".to_string(), "rest".to_string()],
+            },
+            SystemSummary {
+                name: "52-17".to_string(),
+                description: Some("52m focus / 17m rest rhythm".to_string()),
+                is_default: false,
+                phases: vec!["focus".to_string(), "rest".to_string()],
+            },
+            SystemSummary {
+                name: "90-20".to_string(),
+                description: Some("90m ultradian focus / 20m recovery".to_string()),
+                is_default: false,
+                phases: vec!["focus".to_string(), "rest".to_string()],
+            },
+            SystemSummary {
+                name: "flowtime".to_string(),
+                description: Some("Open-ended focus with earned breaks".to_string()),
+                is_default: false,
+                phases: vec!["focus".to_string(), "break".to_string()],
+            },
+            SystemSummary {
+                name: "pomodoro".to_string(),
+                description: Some(
+                    "25m focus / 5m break, 15m long break every 4 rounds".to_string(),
+                ),
+                is_default: false,
+                phases: vec![
+                    "focus".to_string(),
+                    "short_break".to_string(),
+                    "long_break".to_string(),
+                ],
+            },
+        ];
+
         let snapshot = UiSnapshot {
             status: StatusResponse {
                 running: Some(running.clone()),
@@ -329,6 +385,7 @@ pub extern "C" fn qp_demo_preview_snapshot() -> *mut c_char {
                     config_path: "~/.config/quarter-passed/init.lua".to_string(),
                     http_bind: Some("127.0.0.1:4715".to_string()),
                 },
+                active_system: Some(demo_system.clone()),
             },
             today_entries: vec![running, completed_1, completed_2, completed_3],
             recent_projects: vec![
@@ -345,6 +402,8 @@ pub extern "C" fn qp_demo_preview_snapshot() -> *mut c_char {
                 hook_count: 3,
                 timer_count: 1,
             },
+            active_system: Some(demo_system),
+            available_systems: demo_systems,
         };
 
         ok_json(snapshot)
@@ -569,12 +628,8 @@ pub unsafe extern "C" fn qp_client_subscribe(
             };
             let socket_path = h.socket_path.clone();
 
-            let join_handle = runtime().spawn(run_subscriber(
-                socket_path,
-                patterns,
-                target,
-                stop_rx,
-            ));
+            let join_handle =
+                runtime().spawn(run_subscriber(socket_path, patterns, target, stop_rx));
 
             {
                 let mut guard = h.sub.lock().unwrap_or_else(|e| e.into_inner());

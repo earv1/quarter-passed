@@ -69,7 +69,10 @@ impl SummaryPeriod {
                 let mon = local_now.date_naive() - chrono::Duration::days(days_from_mon);
                 mon.and_hms_opt(0, 0, 0)
             }
-            Self::Month => local_now.date_naive().with_day(1).and_then(|d| d.and_hms_opt(0, 0, 0)),
+            Self::Month => local_now
+                .date_naive()
+                .with_day(1)
+                .and_then(|d| d.and_hms_opt(0, 0, 0)),
         };
 
         let from = start_naive
@@ -487,7 +490,11 @@ fn handle_form_modal_key(state: &mut AppState, key: KeyEvent) -> Vec<TuiEffect> 
             }
             Vec::new()
         }
-        KeyCode::Char(c) if !key.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) => {
+        KeyCode::Char(c)
+            if !key
+                .modifiers
+                .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
+        {
             if let Some(field) = active_form_field_mut(&mut state.modal) {
                 field.push(c);
             }
@@ -624,7 +631,11 @@ fn handle_filter_key(state: &mut AppState, key: KeyEvent) -> Vec<TuiEffect> {
             }
             Vec::new()
         }
-        KeyCode::Char(c) if !key.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) => {
+        KeyCode::Char(c)
+            if !key
+                .modifiers
+                .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
+        {
             if let Modal::Filter { query } = &mut state.modal {
                 query.push(c);
             }
@@ -707,6 +718,7 @@ mod tests {
                     config_path: "/tmp/init.lua".to_string(),
                     http_bind: None,
                 },
+                active_system: None,
             },
             today_entries: entries,
             recent_projects: vec!["acme/api".to_string()],
@@ -718,6 +730,8 @@ mod tests {
                 hook_count: 1,
                 timer_count: 0,
             },
+            active_system: None,
+            available_systems: Vec::new(),
         }
     }
 
@@ -739,11 +753,17 @@ mod tests {
 
         let effects = reduce(&mut state, key(KeyCode::Tab));
         assert_eq!(state.tab, Tab::Summary);
-        assert_eq!(effects, vec![TuiEffect::RefreshSummary(SummaryPeriod::Today)]);
+        assert_eq!(
+            effects,
+            vec![TuiEffect::RefreshSummary(SummaryPeriod::Today)]
+        );
 
         let effects = reduce(&mut state, key(KeyCode::Char('w')));
         assert_eq!(state.period, SummaryPeriod::Week);
-        assert_eq!(effects, vec![TuiEffect::RefreshSummary(SummaryPeriod::Week)]);
+        assert_eq!(
+            effects,
+            vec![TuiEffect::RefreshSummary(SummaryPeriod::Week)]
+        );
 
         let effects = reduce(&mut state, key(KeyCode::Char('3')));
         assert_eq!(state.tab, Tab::Events);
@@ -807,7 +827,10 @@ mod tests {
         let running = sample_entry("e1", "acme/api", true);
         reduce(
             &mut state,
-            TuiAction::SnapshotLoaded(Box::new(sample_snapshot(Some(running.clone()), vec![running]))),
+            TuiAction::SnapshotLoaded(Box::new(sample_snapshot(
+                Some(running.clone()),
+                vec![running],
+            ))),
         );
         let effects = reduce(&mut state, key(KeyCode::Char(' ')));
         assert_eq!(effects, vec![TuiEffect::StopActive]);
@@ -858,10 +881,7 @@ mod tests {
         assert!(effects.is_empty());
         assert_eq!(
             state.banner,
-            Some((
-                "Lua error: attempt to call nil value".to_string(),
-                true
-            ))
+            Some(("Lua error: attempt to call nil value".to_string(), true))
         );
     }
 
@@ -872,7 +892,10 @@ mod tests {
         let past = sample_entry("e2", "acme/docs", false);
         reduce(
             &mut state,
-            TuiAction::SnapshotLoaded(Box::new(sample_snapshot(Some(running.clone()), vec![running, past]))),
+            TuiAction::SnapshotLoaded(Box::new(sample_snapshot(
+                Some(running.clone()),
+                vec![running, past],
+            ))),
         );
         reduce(&mut state, key(KeyCode::Char('j')));
         assert_eq!(state.selected_idx, 1);

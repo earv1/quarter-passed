@@ -118,9 +118,9 @@ impl FromStr for RoundingMode {
             return Ok(Self::None);
         }
         if let Some(num) = trimmed.strip_suffix('m') {
-            let mins: u32 = num.parse().map_err(|_| {
-                QpError::InvalidInput(format!("invalid rounding mode '{trimmed}'"))
-            })?;
+            let mins: u32 = num
+                .parse()
+                .map_err(|_| QpError::InvalidInput(format!("invalid rounding mode '{trimmed}'")))?;
             if mins == 0 {
                 return Err(QpError::InvalidInput(
                     "rounding minutes must be greater than 0".to_string(),
@@ -251,12 +251,86 @@ pub struct LuaStatus {
     pub timer_count: usize,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SystemPhaseKind {
+    Work,
+    Break,
+}
+
+impl fmt::Display for SystemPhaseKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Work => f.write_str("work"),
+            Self::Break => f.write_str("break"),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ActiveSystemState {
+    pub system: String,
+    pub phase: String,
+    pub kind: SystemPhaseKind,
+    pub round: u32,
+    pub started_at: DateTime<Utc>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ends_at: Option<DateTime<Utc>>,
+    #[serde(default)]
+    pub paused: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paused_remaining_secs: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_phase: Option<String>,
+    #[serde(default)]
+    pub awaiting_advance: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
+}
+
+impl ActiveSystemState {
+    pub fn remaining_secs(&self, now: DateTime<Utc>) -> Option<i64> {
+        if self.paused {
+            self.paused_remaining_secs
+        } else {
+            self.ends_at.map(|e| (e - now).num_seconds().max(0))
+        }
+    }
+
+    pub fn elapsed_secs(&self, now: DateTime<Utc>) -> i64 {
+        (now - self.started_at).num_seconds().max(0)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SystemSummary {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    pub is_default: bool,
+    pub phases: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SystemStartParams {
+    #[serde(default)]
+    pub system: Option<String>,
+    #[serde(default)]
+    pub project: Option<String>,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub note: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StatusResponse {
     pub running: Option<TimeEntry>,
     pub elapsed_secs: Option<i64>,
     pub today_total_secs: i64,
     pub daemon: DaemonInfo,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_system: Option<ActiveSystemState>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -265,6 +339,10 @@ pub struct UiSnapshot {
     pub today_entries: Vec<TimeEntry>,
     pub recent_projects: Vec<String>,
     pub lua: LuaStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_system: Option<ActiveSystemState>,
+    #[serde(default)]
+    pub available_systems: Vec<SystemSummary>,
 }
 
 #[cfg(test)]
@@ -316,5 +394,96 @@ mod tests {
             meta: serde_json::Map::new(),
         };
         assert_eq!(entry.duration_secs(now), 900);
+    }
+
+    #[test]
+    fn active_system_state_remaining_elapsed_and_flowtime_serde() {
+        let start = Utc.with_ymd_and_hms(2026, 12, 22, 13, 0, 0).unwrap();
+        let end = Utc.with_ymd_and_hms(2026, 12, 22, 13, 30, 0).unwrap();
+        let now = Utc.with_ymd_and_hms(2026, 12, 22, 13, 10, 0).unwrap();
+        let after = Utc.with_ymd_and_hms(2026, 12, 22, 13, 45, 0).unwrap();
+
+        let running = ActiveSystemState {
+            system: "30-30".to_string(),
+            phase: "work".to_string(),
+            kind: SystemPhaseKind::Work,
+            round: 1,
+            started_at: start,
+            ends_at: Some(end),
+            paused: false,
+            paused_remaining_secs: None,
+            next_phase: Some("break".to_string()),
+            awaiting_advance: false,
+            project: Some("acme/api".to_string()),
+        };
+        assert_eq!(running.remaining_secs(now), Some(1200));
+        assert_eq!(running.remaining_secs(after), Some(0));
+        assert_eq!(running.elapsed_secs(now), 600);
+        assert_eq!(running.kind.to_string(), "work");
+        assert_eq!(SystemPhaseKind::Break.to_string(), "break");
+
+        let paused = ActiveSystemState {
+            ends_at: None,
+            paused: true,
+            paused_remaining_secs: Some(900),
+            ..running.clone()
+        };
+        assert_eq!(paused.remaining_secs(after), Some(900));
+
+        // Flowtime open-ended work phase (ends_at: None)
+        let flowtime = ActiveSystemState {
+            system: "flowtime".to_string(),
+            phase: "work".to_string(),
+            kind: SystemPhaseKind::Work,
+            round: 1,
+            started_at: start,
+            ends_at: None,
+            paused: false,
+            paused_remaining_secs: None,
+            next_phase: Some("break".to_string()),
+            awaiting_advance: false,
+            project: None,
+        };
+        assert_eq!(flowtime.remaining_secs(now), None);
+        let json = serde_json::to_string(&flowtime).unwrap();
+        assert!(!json.contains("ends_at"));
+        let decoded: ActiveSystemState = serde_json::from_str(&json).unwrap();
+        assert_eq!(decoded, flowtime);
+    }
+
+    #[test]
+    fn status_and_snapshot_deserialize_without_system_fields() {
+        let legacy_status = serde_json::json!({
+            "running": null,
+            "elapsed_secs": null,
+            "today_total_secs": 120,
+            "daemon": {
+                "version": "0.1.0",
+                "pid": 1,
+                "uptime_secs": 5,
+                "socket_path": "/tmp/qp.sock",
+                "config_path": "/tmp/init.lua",
+                "http_bind": null
+            }
+        });
+        let status: StatusResponse = serde_json::from_value(legacy_status.clone()).unwrap();
+        assert!(status.active_system.is_none());
+
+        let legacy_snapshot = serde_json::json!({
+            "status": legacy_status,
+            "today_entries": [],
+            "recent_projects": [],
+            "lua": {
+                "loaded": false,
+                "config_path": "/tmp/init.lua",
+                "last_reload_at": null,
+                "last_error": null,
+                "hook_count": 0,
+                "timer_count": 0
+            }
+        });
+        let snap: UiSnapshot = serde_json::from_value(legacy_snapshot).unwrap();
+        assert!(snap.active_system.is_none());
+        assert!(snap.available_systems.is_empty());
     }
 }

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
 use qp_core::paths::QpPaths;
@@ -15,7 +15,9 @@ use crate::actions::{ActionExecutor, RealActionExecutor};
 use crate::bus::EventBus;
 use crate::engine::DaemonEngine;
 use crate::http::spawn_http_supervisor;
-use crate::idle::{default_idle_detector, spawn_idle_monitor, IdleDetector, DEFAULT_IDLE_POLL_INTERVAL};
+use crate::idle::{
+    default_idle_detector, spawn_idle_monitor, IdleDetector, DEFAULT_IDLE_POLL_INTERVAL,
+};
 use crate::lua_host::LuaHostHandle;
 use crate::scheduler::{
     spawn_day_rollover_scheduler, spawn_lua_timer_supervisor, spawn_tick_scheduler,
@@ -72,7 +74,12 @@ pub async fn run_daemon_with_integrations(
     // fails fast without disturbing existing state.
     let listener = bind_unix_socket(&opts.paths.socket_file, &opts.paths.pid_file)?;
 
-    let (lua_host, cmd_rx) = match LuaHostHandle::spawn(opts.paths.clone(), tz_offset_secs) {
+    let system_mirror = Arc::new(RwLock::new(None));
+    let (lua_host, cmd_rx) = match LuaHostHandle::spawn(
+        opts.paths.clone(),
+        tz_offset_secs,
+        Arc::clone(&system_mirror),
+    ) {
         Ok(pair) => pair,
         Err(err) => {
             cleanup_socket_files(&opts.paths.socket_file, &opts.paths.pid_file);
@@ -101,6 +108,9 @@ pub async fn run_daemon_with_integrations(
         }
     }
 
+    let initial_systems = lua_host.list_systems().await;
+    let initial_default_system = lua_host.default_system().await;
+
     let engine = Arc::new(DaemonEngine::new(
         store,
         bus,
@@ -109,6 +119,9 @@ pub async fn run_daemon_with_integrations(
         opts.paths.clone(),
         initial_config,
         tz_offset_secs,
+        system_mirror,
+        initial_systems,
+        initial_default_system,
     ));
 
     let mut shutdown_rx = engine.subscribe_shutdown();
@@ -159,6 +172,8 @@ pub async fn run_daemon_with_integrations(
         "daemon",
         json!({ "pid": std::process::id() }),
     ));
+
+    engine.shutdown_system().await;
 
     if let Some(sig) = signal_task {
         sig.abort();
