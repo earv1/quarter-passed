@@ -1,0 +1,70 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  rust-linux:
+    name: Rust (Linux)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Run Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Run Rust workspace tests
+        run: cargo test --workspace
+
+      - name: Build qp CLI and run smoke tests
+        run: |
+          cargo build -p qp-cli
+          ./target/debug/qp --version
+          ./target/debug/qp config check --config examples/init.lua
+
+  macos-build-and-test:
+    name: macOS Build & Test
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Run Rust workspace tests
+        run: cargo test --workspace
+
+      - name: Build Rust FFI XCFramework
+        run: ./scripts/build-rust-macos.sh --host-only
+
+      - name: Run Swift tests
+        run: swift test
+
+      - name: Build QuarterPassed.app bundle
+        run: ./scripts/build-app.sh
+
+      - name: Run macOS app smoke tests
+        run: |
+          ./build/QuarterPassed.app/Contents/MacOS/QuarterPassed --version
+          ./build/QuarterPassed.app/Contents/MacOS/qp --version
+          ./build/QuarterPassed.app/Contents/MacOS/qp config check --config examples/init.lua
+          ./build/QuarterPassed.app/Contents/MacOS/QuarterPassed --render-preview /tmp/qp-ci-preview
+          test -s /tmp/qp-ci-preview/preview-dark.png
+          test -s /tmp/qp-ci-preview/preview-light.png

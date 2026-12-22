@@ -3,9 +3,127 @@
 import AppKit
 import Foundation
 
-// Renders Quarter Passed's macOS AppIcon.icns: a crisp geometric dark slate clock dial
-// with a highlighted top-right quarter wedge representing "quarter passed", framed in a
-// standard macOS squircle.
+// Renders Quarter Passed's macOS AppIcon.icns from the exact geometry and colors
+// of assets/logo.svg in a 512x512 flipped coordinate space.
+
+private func svgAngle(_ ux: CGFloat, _ uy: CGFloat, _ vx: CGFloat, _ vy: CGFloat) -> CGFloat {
+    let dot = ux * vx + uy * vy
+    let len = sqrt(ux * ux + uy * uy) * sqrt(vx * vx + vy * vy)
+    guard len > 0 else { return 0 }
+    let cosVal = max(-1.0, min(1.0, dot / len))
+    let sign: CGFloat = (ux * vy - uy * vx) < 0 ? -1.0 : 1.0
+    return sign * acos(cosVal)
+}
+
+/// Appends an SVG elliptical arc command (`A rx ry xAxisRotation largeArcFlag sweepFlag x y`)
+/// using W3C SVG 1.1 F.6.5 endpoint-to-center parameterization and cubic Bezier segments.
+private func addSVGArc(
+    to path: CGMutablePath,
+    rx rxIn: CGFloat,
+    ry ryIn: CGFloat,
+    xAxisRotationDeg: CGFloat,
+    largeArcFlag: Bool,
+    sweepFlag: Bool,
+    x: CGFloat,
+    y: CGFloat
+) {
+    let p1 = path.currentPoint
+    let x1 = p1.x
+    let y1 = p1.y
+    let x2 = x
+    let y2 = y
+
+    if abs(x1 - x2) < 1e-6 && abs(y1 - y2) < 1e-6 {
+        return
+    }
+    var rx = abs(rxIn)
+    var ry = abs(ryIn)
+    if rx < 1e-6 || ry < 1e-6 {
+        path.addLine(to: CGPoint(x: x2, y: y2))
+        return
+    }
+
+    let phi = xAxisRotationDeg * .pi / 180.0
+    let cosPhi = cos(phi)
+    let sinPhi = sin(phi)
+
+    let dx2 = (x1 - x2) * 0.5
+    let dy2 = (y1 - y2) * 0.5
+    let x1p = cosPhi * dx2 + sinPhi * dy2
+    let y1p = -sinPhi * dx2 + cosPhi * dy2
+
+    let lambda = (x1p * x1p) / (rx * rx) + (y1p * y1p) / (ry * ry)
+    if lambda > 1.0 {
+        let s = sqrt(lambda)
+        rx *= s
+        ry *= s
+    }
+
+    let rx2 = rx * rx
+    let ry2 = ry * ry
+    let x1p2 = x1p * x1p
+    let y1p2 = y1p * y1p
+
+    let denom = rx2 * y1p2 + ry2 * x1p2
+    let num = max(0.0, rx2 * ry2 - rx2 * y1p2 - ry2 * x1p2)
+    let factor = denom > 0 ? sqrt(num / denom) : 0.0
+    let sign: CGFloat = (largeArcFlag == sweepFlag) ? -1.0 : 1.0
+    let cxp = sign * factor * (rx * y1p / ry)
+    let cyp = sign * factor * (-ry * x1p / rx)
+
+    let cx = cosPhi * cxp - sinPhi * cyp + (x1 + x2) * 0.5
+    let cy = sinPhi * cxp + cosPhi * cyp + (y1 + y2) * 0.5
+
+    let ux = (x1p - cxp) / rx
+    let uy = (y1p - cyp) / ry
+    let vx = (-x1p - cxp) / rx
+    let vy = (-y1p - cyp) / ry
+
+    let theta1 = svgAngle(1.0, 0.0, ux, uy)
+    var dTheta = svgAngle(ux, uy, vx, vy)
+    if !sweepFlag && dTheta > 0 {
+        dTheta -= 2.0 * .pi
+    } else if sweepFlag && dTheta < 0 {
+        dTheta += 2.0 * .pi
+    }
+
+    let segments = max(1, Int(ceil(abs(dTheta) / (.pi * 0.25))))
+    let delta = dTheta / CGFloat(segments)
+
+    let mapPoint: (CGFloat, CGFloat) -> CGPoint = { px, py in
+        let sx = px * rx
+        let sy = py * ry
+        return CGPoint(
+            x: cosPhi * sx - sinPhi * sy + cx,
+            y: sinPhi * sx + cosPhi * sy + cy
+        )
+    }
+
+    for i in 0..<segments {
+        let t1 = theta1 + CGFloat(i) * delta
+        let t2 = t1 + delta
+        let alpha = (4.0 / 3.0) * tan((t2 - t1) * 0.25)
+
+        let cos1 = cos(t1)
+        let sin1 = sin(t1)
+        let cos2 = cos(t2)
+        let sin2 = sin(t2)
+
+        let c1 = mapPoint(cos1 - alpha * sin1, sin1 + alpha * cos1)
+        let c2 = mapPoint(cos2 + alpha * sin2, sin2 - alpha * cos2)
+        let endPt = (i == segments - 1) ? CGPoint(x: x2, y: y2) : mapPoint(cos2, sin2)
+        path.addCurve(to: endPt, control1: c1, control2: c2)
+    }
+}
+
+private func srgbColor(_ r: Int, _ g: Int, _ b: Int, alpha: CGFloat = 1.0) -> CGColor {
+    NSColor(
+        srgbRed: CGFloat(r) / 255.0,
+        green: CGFloat(g) / 255.0,
+        blue: CGFloat(b) / 255.0,
+        alpha: alpha
+    ).cgColor
+}
 
 func renderIcon(size px: Int) -> NSBitmapImageRep {
     let rep = NSBitmapImageRep(
@@ -33,151 +151,76 @@ func renderIcon(size px: Int) -> NSBitmapImageRep {
 
     cg.clear(CGRect(x: 0, y: 0, width: s, height: s))
 
-    let inset = s * 0.095
-    let cardRect = CGRect(x: inset, y: inset, width: s - inset * 2, height: s - inset * 2)
-    let cornerRadius = cardRect.width * 0.226
-    let cardPath = CGPath(roundedRect: cardRect, cornerWidth: cornerRadius, cornerHeight: cornerRadius, transform: nil)
-
-    let colorSpace = CGColorSpaceCreateDeviceRGB()
-
-    // Outer drop shadow
+    // Transform into SVG 512x512 flipped (y-down) coordinate space.
     cg.saveGState()
-    cg.setShadow(
-        offset: CGSize(width: 0, height: -s * 0.015),
-        blur: s * 0.032,
-        color: NSColor.black.withAlphaComponent(0.38).cgColor
-    )
+    cg.translateBy(x: 0, y: s)
+    let scale = s / 512.0
+    cg.scaleBy(x: scale, y: -scale)
+
+    let bgDark = srgbColor(0x12, 0x12, 0x15)
+    let teal = srgbColor(0x00, 0xAF, 0x94)
+    let orange = srgbColor(0xFE, 0x55, 0x01)
+    let white = srgbColor(0xFF, 0xFF, 0xFF)
+
+    // 1. Dark squircle backdrop: <rect x="50" y="50" width="412" height="412" rx="92" fill="#121215" />
+    let cardRect = CGRect(x: 50, y: 50, width: 412, height: 412)
+    let cardPath = CGPath(roundedRect: cardRect, cornerWidth: 92, cornerHeight: 92, transform: nil)
     cg.addPath(cardPath)
-    cg.setFillColor(NSColor(srgbRed: 0.09, green: 0.11, blue: 0.14, alpha: 1.0).cgColor)
+    cg.setFillColor(bgDark)
     cg.fillPath()
-    cg.restoreGState()
 
-    // Clip to squircle
-    cg.saveGState()
-    cg.addPath(cardPath)
-    cg.clip()
+    // 2. Teal upper quarter arc (#00AF94)
+    let tealPath = CGMutablePath()
+    tealPath.move(to: CGPoint(x: 152, y: 140))
+    addSVGArc(to: tealPath, rx: 4, ry: 4, xAxisRotationDeg: 0, largeArcFlag: false, sweepFlag: true, x: 156, y: 136)
+    tealPath.addLine(to: CGPoint(x: 168, y: 136))
+    addSVGArc(to: tealPath, rx: 208, ry: 208, xAxisRotationDeg: 0, largeArcFlag: false, sweepFlag: true, x: 372.42, y: 305.56)
+    addSVGArc(to: tealPath, rx: 4, ry: 4, xAxisRotationDeg: 0, largeArcFlag: false, sweepFlag: true, x: 369.17, y: 310.16)
+    tealPath.addLine(to: CGPoint(x: 345.51, y: 314.14))
+    addSVGArc(to: tealPath, rx: 4, ry: 4, xAxisRotationDeg: 0, largeArcFlag: false, sweepFlag: true, x: 340.85, y: 310.87)
+    addSVGArc(to: tealPath, rx: 176, ry: 176, xAxisRotationDeg: 0, largeArcFlag: false, sweepFlag: false, x: 168, y: 168)
+    tealPath.addLine(to: CGPoint(x: 156, y: 168))
+    addSVGArc(to: tealPath, rx: 4, ry: 4, xAxisRotationDeg: 0, largeArcFlag: false, sweepFlag: true, x: 152, y: 164)
+    tealPath.closeSubpath()
+    cg.addPath(tealPath)
+    cg.setFillColor(teal)
+    cg.fillPath()
 
-    // Dark slate vertical gradient backdrop
-    let bgColors = [
-        NSColor(srgbRed: 0.14, green: 0.17, blue: 0.22, alpha: 1.0).cgColor,
-        NSColor(srgbRed: 0.07, green: 0.09, blue: 0.12, alpha: 1.0).cgColor,
-    ] as CFArray
-    if let bgGrad = CGGradient(colorsSpace: colorSpace, colors: bgColors, locations: [0.0, 1.0]) {
-        cg.drawLinearGradient(
-            bgGrad,
-            start: CGPoint(x: cardRect.midX, y: cardRect.maxY),
-            end: CGPoint(x: cardRect.midX, y: cardRect.minY),
-            options: []
-        )
-    }
+    // 3. Orange lower-right cap (#FE5501)
+    let orangePath = CGMutablePath()
+    orangePath.move(to: CGPoint(x: 347.38, y: 329.02))
+    orangePath.addLine(to: CGPoint(x: 371.29, y: 327.02))
+    addSVGArc(to: orangePath, rx: 4, ry: 4, xAxisRotationDeg: 0, largeArcFlag: false, sweepFlag: true, x: 375.57, y: 330.68)
+    addSVGArc(to: orangePath, rx: 208, ry: 208, xAxisRotationDeg: 0, largeArcFlag: false, sweepFlag: true, x: 376, y: 344)
+    orangePath.addLine(to: CGPoint(x: 376, y: 356))
+    addSVGArc(to: orangePath, rx: 4, ry: 4, xAxisRotationDeg: 0, largeArcFlag: false, sweepFlag: true, x: 372, y: 360)
+    orangePath.addLine(to: CGPoint(x: 348, y: 360))
+    addSVGArc(to: orangePath, rx: 4, ry: 4, xAxisRotationDeg: 0, largeArcFlag: false, sweepFlag: true, x: 344, y: 356)
+    orangePath.addLine(to: CGPoint(x: 344, y: 344))
+    addSVGArc(to: orangePath, rx: 176, ry: 176, xAxisRotationDeg: 0, largeArcFlag: false, sweepFlag: false, x: 343.68, y: 333.34)
+    addSVGArc(to: orangePath, rx: 4, ry: 4, xAxisRotationDeg: 0, largeArcFlag: false, sweepFlag: true, x: 347.38, y: 329.02)
+    orangePath.closeSubpath()
+    cg.addPath(orangePath)
+    cg.setFillColor(orange)
+    cg.fillPath()
 
-    // Subtle inner rim highlight
-    cg.addPath(cardPath)
-    cg.setStrokeColor(NSColor.white.withAlphaComponent(0.10).cgColor)
-    cg.setLineWidth(max(1.0, s * 0.008))
-    cg.strokePath()
+    // 4. White L-shaped hands
+    let vHand = CGPath(roundedRect: CGRect(x: 152, y: 184, width: 32, height: 160), cornerWidth: 4, cornerHeight: 4, transform: nil)
+    cg.addPath(vHand)
+    cg.setFillColor(white)
+    cg.fillPath()
 
-    // Circular clock dial
-    let center = CGPoint(x: s * 0.5, y: s * 0.5)
-    let dialRadius = cardRect.width * 0.375
-    let dialRect = CGRect(
-        x: center.x - dialRadius,
-        y: center.y - dialRadius,
-        width: dialRadius * 2,
-        height: dialRadius * 2
-    )
+    let hHand = CGPath(roundedRect: CGRect(x: 168, y: 328, width: 160, height: 32), cornerWidth: 4, cornerHeight: 4, transform: nil)
+    cg.addPath(hHand)
+    cg.setFillColor(white)
+    cg.fillPath()
 
-    // Dial interior fill
-    cg.setFillColor(NSColor(srgbRed: 0.11, green: 0.14, blue: 0.18, alpha: 1.0).cgColor)
-    cg.fillEllipse(in: dialRect)
+    // 5. Outer white pivot circle + inner dark pivot hole
+    cg.setFillColor(white)
+    cg.fillEllipse(in: CGRect(x: 168 - 32, y: 344 - 32, width: 64, height: 64))
 
-    // Highlighted top-right quarter wedge (12 o'clock to 3 o'clock)
-    // In CoreGraphics y-up coordinates: 12 o'clock = pi/2, 3 o'clock = 0.
-    let wedgeRadius = dialRadius * 0.90
-    let wedgePath = CGMutablePath()
-    wedgePath.move(to: center)
-    wedgePath.addArc(
-        center: center,
-        radius: wedgeRadius,
-        startAngle: .pi / 2,
-        endAngle: 0,
-        clockwise: true
-    )
-    wedgePath.closeSubpath()
-
-    cg.saveGState()
-    cg.addPath(wedgePath)
-    cg.clip()
-    let wedgeColors = [
-        NSColor(srgbRed: 0.20, green: 0.85, blue: 0.65, alpha: 1.0).cgColor,
-        NSColor(srgbRed: 0.08, green: 0.68, blue: 0.55, alpha: 1.0).cgColor,
-    ] as CFArray
-    if let wedgeGrad = CGGradient(colorsSpace: colorSpace, colors: wedgeColors, locations: [0.0, 1.0]) {
-        cg.drawLinearGradient(
-            wedgeGrad,
-            start: CGPoint(x: center.x, y: center.y + wedgeRadius),
-            end: CGPoint(x: center.x + wedgeRadius, y: center.y),
-            options: []
-        )
-    }
-    cg.restoreGState()
-
-    // Dial outer ring
-    cg.setStrokeColor(NSColor(srgbRed: 0.36, green: 0.43, blue: 0.52, alpha: 0.65).cgColor)
-    cg.setLineWidth(max(1.0, s * 0.018))
-    cg.strokeEllipse(in: dialRect)
-
-    // 12 hour tick marks
-    for i in 0..<12 {
-        let angle = CGFloat(i) * (.pi / 6.0)
-        let isCardinal = (i % 3 == 0)
-        let outerR = dialRadius * 0.88
-        let innerR = dialRadius * (isCardinal ? 0.72 : 0.78)
-        let p1 = CGPoint(x: center.x + cos(angle) * innerR, y: center.y + sin(angle) * innerR)
-        let p2 = CGPoint(x: center.x + cos(angle) * outerR, y: center.y + sin(angle) * outerR)
-
-        cg.setLineCap(.round)
-        cg.setLineWidth(max(0.8, s * (isCardinal ? 0.016 : 0.009)))
-        let inWedge = (i >= 0 && i <= 3)
-        let tickColor = inWedge
-            ? NSColor(srgbRed: 0.06, green: 0.14, blue: 0.13, alpha: 0.75).cgColor
-            : NSColor(srgbRed: 0.75, green: 0.82, blue: 0.90, alpha: isCardinal ? 0.75 : 0.40).cgColor
-        cg.setStrokeColor(tickColor)
-        cg.move(to: p1)
-        cg.addLine(to: p2)
-        cg.strokePath()
-    }
-
-    // Crisp clock hands bounding the quarter (12 o'clock and 3 o'clock)
-    cg.setLineCap(.round)
-    cg.setStrokeColor(NSColor.white.withAlphaComponent(0.95).cgColor)
-    cg.setLineWidth(max(1.0, s * 0.022))
-
-    // Minute hand (12 o'clock)
-    cg.move(to: center)
-    cg.addLine(to: CGPoint(x: center.x, y: center.y + dialRadius * 0.66))
-    cg.strokePath()
-
-    // Quarter hand (3 o'clock)
-    cg.move(to: center)
-    cg.addLine(to: CGPoint(x: center.x + dialRadius * 0.56, y: center.y))
-    cg.strokePath()
-
-    // Center pivot cap
-    let pivotR = max(1.2, s * 0.032)
-    let pivotRect = CGRect(x: center.x - pivotR, y: center.y - pivotR, width: pivotR * 2, height: pivotR * 2)
-    cg.setFillColor(NSColor.white.cgColor)
-    cg.fillEllipse(in: pivotRect)
-
-    let innerPivotR = pivotR * 0.45
-    let innerPivotRect = CGRect(
-        x: center.x - innerPivotR,
-        y: center.y - innerPivotR,
-        width: innerPivotR * 2,
-        height: innerPivotR * 2
-    )
-    cg.setFillColor(NSColor(srgbRed: 0.09, green: 0.12, blue: 0.16, alpha: 1.0).cgColor)
-    cg.fillEllipse(in: innerPivotRect)
+    cg.setFillColor(bgDark)
+    cg.fillEllipse(in: CGRect(x: 168 - 16, y: 344 - 16, width: 32, height: 32))
 
     cg.restoreGState()
     NSGraphicsContext.restoreGraphicsState()

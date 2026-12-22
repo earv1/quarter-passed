@@ -220,14 +220,104 @@ final class StatusController: NSObject {
         updateStatusItemAppearance()
     }
 
+    private static let menuBarLogoImage: NSImage = makeMenuBarLogoImage()
+
+    private static func makeMenuBarLogoImage() -> NSImage {
+        let size = NSSize(width: 18, height: 18)
+        let image = NSImage(size: size, flipped: true) { _ in
+            guard let cg = NSGraphicsContext.current?.cgContext else { return false }
+            cg.setAllowsAntialiasing(true)
+            cg.setShouldAntialias(true)
+
+            // Map the 240x240 logo mark bounding box (136..376, 136..376) into 16x16pt centered in 18x18pt.
+            let scale: CGFloat = 16.0 / 240.0
+            cg.translateBy(x: 1.0, y: 1.0)
+            cg.scaleBy(x: scale, y: scale)
+            cg.translateBy(x: -136.0, y: -136.0)
+
+            let black = NSColor.black.cgColor
+            cg.setFillColor(black)
+
+            // Upper quarter arc
+            let arc = CGMutablePath()
+            arc.move(to: CGPoint(x: 152, y: 140))
+            arc.addQuadCurve(to: CGPoint(x: 156, y: 136), control: CGPoint(x: 152, y: 136))
+            arc.addLine(to: CGPoint(x: 168, y: 136))
+            arc.addArc(
+                center: CGPoint(x: 168, y: 344),
+                radius: 208,
+                startAngle: -.pi / 2,
+                endAngle: atan2(305.56 - 344.0, 372.42 - 168.0),
+                clockwise: false
+            )
+            arc.addLine(to: CGPoint(x: 369.17, y: 310.16))
+            arc.addLine(to: CGPoint(x: 345.51, y: 314.14))
+            arc.addLine(to: CGPoint(x: 340.85, y: 310.87))
+            arc.addArc(
+                center: CGPoint(x: 168, y: 344),
+                radius: 176,
+                startAngle: atan2(310.87 - 344.0, 340.85 - 168.0),
+                endAngle: -.pi / 2,
+                clockwise: true
+            )
+            arc.addLine(to: CGPoint(x: 156, y: 168))
+            arc.addQuadCurve(to: CGPoint(x: 152, y: 164), control: CGPoint(x: 152, y: 168))
+            arc.closeSubpath()
+            cg.addPath(arc)
+            cg.fillPath()
+
+            // Lower-right cap
+            let cap = CGMutablePath()
+            cap.move(to: CGPoint(x: 347.38, y: 329.02))
+            cap.addLine(to: CGPoint(x: 371.29, y: 327.02))
+            cap.addLine(to: CGPoint(x: 375.57, y: 330.68))
+            cap.addArc(
+                center: CGPoint(x: 168, y: 344),
+                radius: 208,
+                startAngle: atan2(330.68 - 344.0, 375.57 - 168.0),
+                endAngle: 0,
+                clockwise: false
+            )
+            cap.addLine(to: CGPoint(x: 376, y: 356))
+            cap.addQuadCurve(to: CGPoint(x: 372, y: 360), control: CGPoint(x: 376, y: 360))
+            cap.addLine(to: CGPoint(x: 348, y: 360))
+            cap.addQuadCurve(to: CGPoint(x: 344, y: 356), control: CGPoint(x: 344, y: 360))
+            cap.addLine(to: CGPoint(x: 344, y: 344))
+            cap.addArc(
+                center: CGPoint(x: 168, y: 344),
+                radius: 176,
+                startAngle: 0,
+                endAngle: atan2(333.34 - 344.0, 343.68 - 168.0),
+                clockwise: true
+            )
+            cap.closeSubpath()
+            cg.addPath(cap)
+            cg.fillPath()
+
+            // L-shaped hands
+            cg.addPath(CGPath(roundedRect: CGRect(x: 152, y: 184, width: 32, height: 160), cornerWidth: 4, cornerHeight: 4, transform: nil))
+            cg.fillPath()
+            cg.addPath(CGPath(roundedRect: CGRect(x: 168, y: 328, width: 160, height: 32), cornerWidth: 4, cornerHeight: 4, transform: nil))
+            cg.fillPath()
+
+            // Pivot ring (outer filled, inner punched out with .clear for crisp template rendering)
+            cg.fillEllipse(in: CGRect(x: 168 - 32, y: 344 - 32, width: 64, height: 64))
+            cg.saveGState()
+            cg.setBlendMode(.clear)
+            cg.fillEllipse(in: CGRect(x: 168 - 16, y: 344 - 16, width: 32, height: 32))
+            cg.restoreGState()
+
+            return true
+        }
+        image.isTemplate = true
+        image.accessibilityDescription = "Quarter Passed"
+        return image
+    }
+
     private func updateStatusItemAppearance() {
         guard let button = statusItem.button else { return }
         let running = viewModel.runningEntry
-        let symbolName = running != nil ? "clock.badge.checkmark" : "clock"
-        if let img = NSImage(systemSymbolName: symbolName, accessibilityDescription: "Quarter Passed") {
-            img.isTemplate = true
-            button.image = img
-        }
+        button.image = Self.menuBarLogoImage
         button.imagePosition = running != nil ? .imageLeading : .imageOnly
         let title = QpFormatters.formatStatusBarTitle(entry: running, now: viewModel.now)
         button.title = title.isEmpty ? "" : " \(title)"
