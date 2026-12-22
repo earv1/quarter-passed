@@ -94,6 +94,10 @@ impl DaemonEngine {
             .unwrap_or_default()
     }
 
+    pub fn http_bind(&self) -> Option<String> {
+        self.active_http_bind.read().ok().and_then(|g| g.clone())
+    }
+
     pub fn set_http_bind(&self, bind: Option<String>) {
         if let Ok(mut guard) = self.active_http_bind.write() {
             *guard = bind;

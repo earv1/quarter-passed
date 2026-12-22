@@ -11,6 +11,7 @@ qp-core = { path = "../qp-core" }
 qp-lua = { path = "../qp-lua" }
 tokio.workspace = true
 axum.workspace = true
+futures-core = "0.3"
 reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use qp_core::paths::QpPaths;
 use qp_core::protocol::{events, EventEnvelope};
@@ -13,6 +14,8 @@ use tokio::sync::oneshot;
 use crate::actions::{ActionExecutor, RealActionExecutor};
 use crate::bus::EventBus;
 use crate::engine::DaemonEngine;
+use crate::http::spawn_http_supervisor;
+use crate::idle::{default_idle_detector, spawn_idle_monitor, IdleDetector, DEFAULT_IDLE_POLL_INTERVAL};
 use crate::lua_host::LuaHostHandle;
 use crate::scheduler::{
     spawn_day_rollover_scheduler, spawn_lua_timer_supervisor, spawn_tick_scheduler,
@@ -36,6 +39,26 @@ pub async fn run_daemon(opts: DaemonOptions) -> Result<(), QpError> {
 pub async fn run_daemon_with_executor(
     opts: DaemonOptions,
     actions: Arc<dyn ActionExecutor>,
+    install_signals: bool,
+    ready_tx: Option<oneshot::Sender<Arc<DaemonEngine>>>,
+) -> Result<(), QpError> {
+    run_daemon_with_integrations(
+        opts,
+        actions,
+        default_idle_detector(),
+        DEFAULT_IDLE_POLL_INTERVAL,
+        install_signals,
+        ready_tx,
+    )
+    .await
+}
+
+/// Runs the daemon with injectable action executor and idle detector (used by integration tests).
+pub async fn run_daemon_with_integrations(
+    opts: DaemonOptions,
+    actions: Arc<dyn ActionExecutor>,
+    idle_detector: Arc<dyn IdleDetector>,
+    idle_poll_interval: Duration,
     install_signals: bool,
     ready_tx: Option<oneshot::Sender<Arc<DaemonEngine>>>,
 ) -> Result<(), QpError> {
@@ -94,6 +117,8 @@ pub async fn run_daemon_with_executor(
     let tick_task = spawn_tick_scheduler(Arc::clone(&engine));
     let day_task = spawn_day_rollover_scheduler(Arc::clone(&engine));
     let timer_task = spawn_lua_timer_supervisor(Arc::clone(&engine), initial_timers);
+    let idle_task = spawn_idle_monitor(Arc::clone(&engine), idle_detector, idle_poll_interval);
+    let http_task = spawn_http_supervisor(Arc::clone(&engine));
 
     let server_engine = Arc::clone(&engine);
     let server_task = tokio::spawn(async move {
@@ -141,8 +166,10 @@ pub async fn run_daemon_with_executor(
     tick_task.abort();
     day_task.abort();
     timer_task.abort();
+    idle_task.abort();
     cmd_task.abort();
     let _ = server_task.await;
+    let _ = http_task.await;
 
     lua_host.shutdown().await;
     cleanup_socket_files(&opts.paths.socket_file, &opts.paths.pid_file);
