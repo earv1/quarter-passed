@@ -1249,6 +1249,7 @@ name = "qp-lua"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "libc",
  "mlua",
  "qp-core",
  "serde",
