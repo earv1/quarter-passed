@@ -1190,6 +1190,7 @@ dependencies = [
  "qp-daemon",
  "qp-lua",
  "qp-tui",
+ "serde",
  "serde_json",
  "tempfile",
  "thiserror",
