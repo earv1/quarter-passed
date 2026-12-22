@@ -1,0 +1,28 @@
+[package]
+name = "qp-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "qp"
+path = "src/main.rs"
+
+[dependencies]
+qp-core = { path = "../qp-core" }
+qp-daemon = { path = "../qp-daemon" }
+qp-tui = { path = "../qp-tui" }
+qp-lua = { path = "../qp-lua" }
+clap.workspace = true
+tokio.workspace = true
+chrono.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+libc.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

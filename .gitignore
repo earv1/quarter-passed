@@ -15,6 +15,7 @@ Thumbs.db
 .build/
 .swiftpm/
 *.xcodeproj/xcuserdata/
+/build/
 
 # Node / Web
 node_modules/

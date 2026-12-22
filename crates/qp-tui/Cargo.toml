@@ -1,0 +1,17 @@
+[package]
+name = "qp-tui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]
+qp-core = { path = "../qp-core" }
+ratatui.workspace = true
+crossterm.workspace = true
+tokio.workspace = true
+chrono.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
