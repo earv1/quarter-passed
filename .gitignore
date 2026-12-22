@@ -1,0 +1,29 @@
+# OS
+.DS_Store
+Thumbs.db
+
+# Editors
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Rust
+/target/
+
+# Swift / macOS
+.build/
+.swiftpm/
+*.xcodeproj/xcuserdata/
+
+# Node / Web
+node_modules/
+dist/
+
+# Local runtime / secrets
+.env
+.env.*
+*.db
+*.db-wal
+*.db-shm
+*.sock
